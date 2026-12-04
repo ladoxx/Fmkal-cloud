@@ -5,15 +5,15 @@
 # kolayca ayırt edilir). İç ağ alias'ları sayesinde mevcut bağlantılar korunur.
 # ==============================================================================
 
-name: fmkal-cloud
+name: fmkalcloud
 
 services:
   # ----------------------------------------------------------------------------
   # 1. PostgreSQL 16 (Veritabanı)
   # ----------------------------------------------------------------------------
-  fmkal-postgres:
+  fmkalcloud-postgres:
     image: postgres:16-alpine
-    container_name: fmkal-postgres
+    container_name: fmkalcloud-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-fmkal}
@@ -38,9 +38,9 @@ services:
   # ----------------------------------------------------------------------------
   # 2. Redis 7 (Önbellek, Kuyruk & Oturum — AOF Kalıcılık)
   # ----------------------------------------------------------------------------
-  fmkal-redis:
+  fmkalcloud-redis:
     image: redis:7-alpine
-    container_name: fmkal-redis
+    container_name: fmkalcloud-redis
     restart: unless-stopped
     command:
       - redis-server
@@ -77,11 +77,11 @@ services:
   # ----------------------------------------------------------------------------
   # 3. FMKAL API (NestJS — Non-Root, Kalıcı Depolama & İzole Demo Sandbox)
   # ----------------------------------------------------------------------------
-  fmkal-api:
+  fmkalcloud-api:
     build:
       context: .
       dockerfile: infra/docker/api.Dockerfile
-    container_name: fmkal-api
+    container_name: fmkalcloud-api
     restart: unless-stopped
     user: "1001:1001"
     security_opt:
@@ -89,13 +89,13 @@ services:
     cap_drop:
       - ALL
     depends_on:
-      fmkal-postgres:
+      fmkalcloud-postgres:
         condition: service_healthy
-      fmkal-redis:
+      fmkalcloud-redis:
         condition: service_healthy
-      fmkal-clamav:
+      fmkalcloud-clamav:
         condition: service_started
-      fmkal-onlyoffice:
+      fmkalcloud-onlyoffice:
         condition: service_started
     environment:
       NODE_ENV: ${NODE_ENV:-production}
@@ -136,11 +136,11 @@ services:
   # ----------------------------------------------------------------------------
   # 4. FMKAL Web (Statik Nginx SPA — Non-Root, Read-Only FS)
   # ----------------------------------------------------------------------------
-  fmkal-web:
+  fmkalcloud-web:
     build:
       context: .
       dockerfile: infra/docker/web.Dockerfile
-    container_name: fmkal-web
+    container_name: fmkalcloud-web
     restart: unless-stopped
     user: "1001:1001"
     read_only: true
@@ -160,11 +160,11 @@ services:
   # ----------------------------------------------------------------------------
   # 5. Reverse Proxy (Nginx 1.27 — Tek Giriş Noktası / Cloudflare Tunnel Hedefi)
   # ----------------------------------------------------------------------------
-  fmkal-proxy:
+  fmkalcloud-proxy:
     build:
       context: .
       dockerfile: infra/docker/proxy.Dockerfile
-    container_name: fmkal-proxy
+    container_name: fmkalcloud-proxy
     restart: unless-stopped
     user: "101:101"
     read_only: true
@@ -175,9 +175,9 @@ services:
     cap_add:
       - NET_BIND_SERVICE
     depends_on:
-      - fmkal-api
-      - fmkal-web
-      - fmkal-onlyoffice
+      - fmkalcloud-api
+      - fmkalcloud-web
+      - fmkalcloud-onlyoffice
     expose:
       - "80"
     ports:
@@ -199,9 +199,9 @@ services:
   # ----------------------------------------------------------------------------
   # 6. ClamAV Antivirüs (Demo & File Drop Tarama — Varsayılan Aktif)
   # ----------------------------------------------------------------------------
-  fmkal-clamav:
+  fmkalcloud-clamav:
     image: clamav/clamav:stable
-    container_name: fmkal-clamav
+    container_name: fmkalcloud-clamav
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -221,9 +221,9 @@ services:
   # ----------------------------------------------------------------------------
   # 7. OnlyOffice Document Server (Ofis Düzenleme — Varsayılan Aktif)
   # ----------------------------------------------------------------------------
-  fmkal-onlyoffice:
+  fmkalcloud-onlyoffice:
     image: onlyoffice/documentserver:8.2
-    container_name: fmkal-onlyoffice
+    container_name: fmkalcloud-onlyoffice
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
