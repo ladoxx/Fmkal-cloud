@@ -18,7 +18,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-fmkal}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-${SERVICE_PASSWORD_POSTGRES}}
       POSTGRES_DB: ${POSTGRES_DB:-fmkal_cloud}
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
@@ -48,7 +48,7 @@ services:
       - --appendfsync
       - everysec
       - --requirepass
-      - ${REDIS_PASSWORD}
+      - ${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS}}
     volumes:
       - fmkal_redis_data:/data
     security_opt:
@@ -61,7 +61,7 @@ services:
       - SETGID
       - SETUID
     environment:
-      REDISCLI_AUTH: ${REDIS_PASSWORD}
+      REDISCLI_AUTH: ${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS}}
     healthcheck:
       test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
@@ -100,16 +100,17 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:-https://cloud.fmkal.com}
       FMKAL_DOMAIN: ${FMKAL_DOMAIN:-cloud.fmkal.com}
       FMKAL_DEFAULT_LOCALE: ${FMKAL_DEFAULT_LOCALE:-tr}
-      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-fmkal}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-fmkal_cloud}?schema=public}
-      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD}@redis:6379}
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-fmkal}:${POSTGRES_PASSWORD:-${SERVICE_PASSWORD_POSTGRES}}@postgres:5432/${POSTGRES_DB:-fmkal_cloud}?schema=public}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD:-${SERVICE_PASSWORD_REDIS}}@redis:6379}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-${SERVICE_PASSWORD_64_JWTACCESS}}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-${SERVICE_PASSWORD_64_JWTREFRESH}}
       JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
       JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-7d}
-      SESSION_SECRET: ${SESSION_SECRET}
-      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY}
+      SESSION_SECRET: ${SESSION_SECRET:-${SERVICE_PASSWORD_64_SESSION}}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:-${SERVICE_PASSWORD_64_ENCRYPTION}}
       FMKAL_MAIN_STORAGE_DIR: /mnt/fmkal/main
       FMKAL_DEMO_STORAGE_DIR: /mnt/fmkal/demo
+      FMKAL_AUTO_INIT_MOUNT: ${FMKAL_AUTO_INIT_MOUNT:-true}
       FMKAL_MEDIA_GPU: ${FMKAL_MEDIA_GPU:-false}
       CLAMAV_ENABLED: ${CLAMAV_ENABLED:-true}
       CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
@@ -117,14 +118,10 @@ services:
       ONLYOFFICE_ENABLED: ${ONLYOFFICE_ENABLED:-true}
       ONLYOFFICE_URL: ${ONLYOFFICE_URL:-http://onlyoffice:80}
       ONLYOFFICE_API_BASE_URL: ${ONLYOFFICE_API_BASE_URL:-http://api:4000}
-      ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET}
+      ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-${SERVICE_PASSWORD_64_ONLYOFFICE}}
     volumes:
-      # Harici SSD / Storage Pool bind mount (Mount Guard ile korunur)
-      - type: bind
-        source: ${FMKAL_EXTERNAL_STORAGE_PATH:-./storage/main}
-        target: /mnt/fmkal/main
-      # Kalıcı ayrı disk bölümü kullanılmak istenirse tmpfs yerine noexec,nosuid,nodev
-      # ile host tarafında mount edilmiş ${FMKAL_DEMO_STORAGE_PATH} bağlanabilir.
+      # Kalıcı Docker volume (Coolify tek tık kurulum uyumlu, 1001:1001 sahiplik otomatik)
+      - fmkal_main_storage:/mnt/fmkal/main
     tmpfs:
       # Demo 5 Katmanlı Sandbox: 2 GB tavan, çalıştırma/SUID/aygıt engelli izole alan
       - /mnt/fmkal/demo:rw,noexec,nosuid,nodev,size=2g,uid=1001,gid=1001
@@ -222,7 +219,7 @@ services:
       - no-new-privileges:true
     environment:
       JWT_ENABLED: "true"
-      JWT_SECRET: ${ONLYOFFICE_JWT_SECRET}
+      JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-${SERVICE_PASSWORD_64_ONLYOFFICE}}
       JWT_HEADER: Authorization
       ALLOW_PRIVATE_IP_ADDRESS: "true"
     volumes:
@@ -238,6 +235,7 @@ services:
       - fmkal-internal
 
 volumes:
+  fmkal_main_storage:
   fmkal_postgres_data:
   fmkal_redis_data:
   fmkal_clamav_db:
