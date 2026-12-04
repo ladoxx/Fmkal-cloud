@@ -1,24 +1,26 @@
 # ==============================================================================
-# FMKAL Cloud — API (NestJS) Multi-Stage Dockerfile (Node 22 Alpine, Non-Root)
+# FMKAL Cloud — API (NestJS) Multi-Stage Dockerfile (Node 22 Debian Slim, Non-Root)
 # ==============================================================================
 
 # --- Stage 1: Bağımlılıklar & Derleme ---
-FROM node:22-alpine AS builder
+FROM node:22-bookworm-slim AS builder
 
 WORKDIR /app
 
-# Prisma (openssl) ve Argon2 / yerel modül derlemesi için derleme araçları
-RUN apk add --no-cache openssl python3 make g++
+# Prisma (openssl) ve yerel modül derlemesi için gerekli araçlar
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssl ca-certificates python3 make g++ \
+    && rm -rf /var/lib/apt/lists/*
 
-# Kök workspace yapılandırmaları (tüm workspace package.json dosyaları npm ci için gereklidir)
-COPY package.json package-lock.json* tsconfig.base.json ./
+# Kök ve workspace package.json dosyaları (Windows package-lock.json kopyalanmaz;
+# Linux glibc prebuilt binary'ler — sharp, argon2, prisma — temiz kurulur)
+COPY package.json tsconfig.base.json ./
 COPY packages/shared/package.json ./packages/shared/
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
 COPY apps/mobile/package.json ./apps/mobile/
 
-# Workspace bağımlılıklarını yükle
-RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
+RUN npm install --no-audit --no-fund --workspace=@fmkal/shared --workspace=@fmkal/api
 
 # Kaynak kodları kopyala
 COPY packages/shared ./packages/shared
@@ -33,19 +35,21 @@ RUN npm run build:api
 RUN npm prune --omit=dev
 
 # --- Stage 2: Üretim Çalışma Ortamı (Non-Root) ---
-FROM node:22-alpine AS runner
+FROM node:22-bookworm-slim AS runner
 
 WORKDIR /app
 
 ENV NODE_ENV=production
 ENV PORT=4000
 
-# Prisma çalışma zamanı (openssl), medya işleme (ffmpeg), yedekleme (pg_dump) ve sinyal yönetimi (dumb-init)
-RUN apk add --no-cache openssl dumb-init ffmpeg postgresql16-client
+# Prisma (openssl), medya işleme (ffmpeg), yedekleme (pg_dump), healthcheck (wget) ve sinyal yönetimi (dumb-init)
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends openssl ca-certificates dumb-init ffmpeg postgresql-client wget \
+    && rm -rf /var/lib/apt/lists/*
 
 # Non-root kullanıcı ve izole mount noktaları
-RUN addgroup -g 1001 -S fmkal \
-    && adduser -S -D -H -u 1001 -G fmkal fmkal \
+RUN groupadd -g 1001 -r fmkal \
+    && useradd -r -u 1001 -g fmkal -M -s /usr/sbin/nologin fmkal \
     && mkdir -p /mnt/fmkal/main /mnt/fmkal/demo \
     && chown -R fmkal:fmkal /app /mnt/fmkal
 
