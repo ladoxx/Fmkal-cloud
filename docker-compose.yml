@@ -154,7 +154,9 @@ services:
   # 5. Reverse Proxy (Nginx 1.27 — Tek Giriş Noktası / Cloudflare Tunnel Hedefi)
   # ----------------------------------------------------------------------------
   proxy:
-    image: nginx:1.27-alpine
+    build:
+      context: .
+      dockerfile: infra/docker/proxy.Dockerfile
     container_name: fmkal-proxy
     restart: unless-stopped
     user: "101:101"
@@ -171,11 +173,6 @@ services:
       - onlyoffice
     ports:
       - "${FMKAL_HTTP_BIND:-127.0.0.1}:${FMKAL_HTTP_PORT:-8080}:80"
-    volumes:
-      - type: bind
-        source: ./infra/nginx/nginx.conf
-        target: /etc/nginx/nginx.conf
-        read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=128m,uid=101,gid=101
       - /var/cache/nginx:rw,noexec,nosuid,nodev,size=128m,uid=101,gid=101
