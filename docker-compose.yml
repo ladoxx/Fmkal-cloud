@@ -18,7 +18,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-fmkal}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD zorunludur}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB:-fmkal_cloud}
       PGDATA: /var/lib/postgresql/data/pgdata
     volumes:
@@ -48,7 +48,7 @@ services:
       - --appendfsync
       - everysec
       - --requirepass
-      - ${REDIS_PASSWORD:?REDIS_PASSWORD zorunludur}
+      - ${REDIS_PASSWORD}
     volumes:
       - fmkal_redis_data:/data
     security_opt:
@@ -61,7 +61,7 @@ services:
       - SETGID
       - SETUID
     environment:
-      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD zorunludur}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
     healthcheck:
       test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
@@ -100,14 +100,14 @@ services:
       CORS_ORIGIN: ${CORS_ORIGIN:-https://cloud.fmkal.com}
       FMKAL_DOMAIN: ${FMKAL_DOMAIN:-cloud.fmkal.com}
       FMKAL_DEFAULT_LOCALE: ${FMKAL_DEFAULT_LOCALE:-tr}
-      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL zorunludur}
-      REDIS_URL: ${REDIS_URL:?REDIS_URL zorunludur}
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET zorunludur}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET zorunludur}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://${POSTGRES_USER:-fmkal}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-fmkal_cloud}?schema=public}
+      REDIS_URL: ${REDIS_URL:-redis://:${REDIS_PASSWORD}@redis:6379}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
       JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
       JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-7d}
-      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET zorunludur}
-      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?APP_ENCRYPTION_KEY zorunludur}
+      SESSION_SECRET: ${SESSION_SECRET}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY}
       FMKAL_MAIN_STORAGE_DIR: /mnt/fmkal/main
       FMKAL_DEMO_STORAGE_DIR: /mnt/fmkal/demo
       FMKAL_MEDIA_GPU: ${FMKAL_MEDIA_GPU:-false}
@@ -117,7 +117,7 @@ services:
       ONLYOFFICE_ENABLED: ${ONLYOFFICE_ENABLED:-true}
       ONLYOFFICE_URL: ${ONLYOFFICE_URL:-http://onlyoffice:80}
       ONLYOFFICE_API_BASE_URL: ${ONLYOFFICE_API_BASE_URL:-http://api:4000}
-      ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:?ONLYOFFICE_JWT_SECRET zorunludur}
+      ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET}
     volumes:
       # Harici SSD / Storage Pool bind mount (Mount Guard ile korunur)
       - type: bind
@@ -222,7 +222,7 @@ services:
       - no-new-privileges:true
     environment:
       JWT_ENABLED: "true"
-      JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:?ONLYOFFICE_JWT_SECRET zorunludur}
+      JWT_SECRET: ${ONLYOFFICE_JWT_SECRET}
       JWT_HEADER: Authorization
       ALLOW_PRIVATE_IP_ADDRESS: "true"
     volumes:
