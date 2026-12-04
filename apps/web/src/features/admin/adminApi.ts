@@ -9,10 +9,14 @@ import type {
   AdminUserItemDto,
   CreateGroupRequest,
   DemoStatusDto,
+  EmailTemplateDto,
+  EmailTemplateKey,
   ProvisionDemoRequest,
   PublicLinkDto,
   SmtpConfigDto,
   StoragePoolInfo,
+  TestEmailTemplateRequest,
+  UpdateEmailTemplateRequest,
   UpdateMasterApprovalPinRequest,
   UpdateSmtpConfigRequest,
   UpdateSystemSettingsRequest,
@@ -211,6 +215,53 @@ export async function updateSmtpConfig(
     method: 'PUT',
     body: payload,
   });
+}
+
+export async function getEmailTemplates(): Promise<EmailTemplateDto[]> {
+  return apiRequest<EmailTemplateDto[]>('/admin/email-templates', {
+    method: 'GET',
+  });
+}
+
+export async function updateEmailTemplate(
+  key: EmailTemplateKey,
+  payload: UpdateEmailTemplateRequest,
+  masterApprovalPin?: string,
+): Promise<EmailTemplateDto> {
+  return apiRequest<EmailTemplateDto>(
+    `/admin/email-templates/${encodeURIComponent(key)}`,
+    {
+      method: 'PUT',
+      body: payload,
+      headers: approvalHeaders(masterApprovalPin),
+    },
+  );
+}
+
+export async function resetEmailTemplate(
+  key: EmailTemplateKey,
+  masterApprovalPin?: string,
+): Promise<EmailTemplateDto> {
+  return apiRequest<EmailTemplateDto>(
+    `/admin/email-templates/${encodeURIComponent(key)}/reset`,
+    {
+      method: 'POST',
+      headers: approvalHeaders(masterApprovalPin),
+    },
+  );
+}
+
+export async function testEmailTemplate(
+  key: EmailTemplateKey,
+  payload: TestEmailTemplateRequest,
+): Promise<{ sent: boolean; toEmail: string }> {
+  return apiRequest<{ sent: boolean; toEmail: string }>(
+    `/admin/email-templates/${encodeURIComponent(key)}/test`,
+    {
+      method: 'POST',
+      body: payload,
+    },
+  );
 }
 
 export async function getDemoStatus(): Promise<DemoStatusDto> {

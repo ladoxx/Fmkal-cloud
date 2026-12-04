@@ -15,6 +15,7 @@ import {
   type AdminSessionItemDto,
   type AdminSystemSettingsDto,
   type AdminUserItemDto,
+  type EmailTemplateDto,
   type PublicLinkDto,
   type SmtpConfigDto,
   type StoragePoolInfo,
@@ -25,6 +26,7 @@ import * as path from 'path';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { CryptoService } from '../security/crypto.service';
+import { MailService } from '../security/mail.service';
 import { StorageEngineService } from '../storage/storage-engine.service';
 import type {
   AdminCreateStoragePoolDto,
@@ -32,6 +34,8 @@ import type {
   AdminUpdateStoragePoolDto,
   AdminUpdateUserDto,
   CreateGroupDto,
+  TestEmailTemplateDto,
+  UpdateEmailTemplateDto,
   UpdateMasterApprovalPinDto,
   UpdateSmtpConfigDto,
   UpdateSystemSettingsDto,
@@ -48,6 +52,7 @@ export class AdminService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly crypto: CryptoService,
+    private readonly mailService: MailService,
     private readonly storageEngine: StorageEngineService,
   ) {}
 
@@ -933,6 +938,105 @@ export class AdminService {
       fromName: updated.fromName,
       isEnabled: updated.isEnabled,
     };
+  }
+
+  async listEmailTemplates(): Promise<EmailTemplateDto[]> {
+    return this.mailService.listTemplates();
+  }
+
+  async updateEmailTemplate(
+    actor: AuthenticatedUser,
+    key: string,
+    dto: UpdateEmailTemplateDto,
+    meta: AdminRequestMeta,
+  ): Promise<EmailTemplateDto> {
+    if (!this.mailService.isValidTemplateKey(key)) {
+      throw new BadRequestException({
+        code: 'INVALID_EMAIL_TEMPLATE_KEY',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    const updated = await this.mailService.updateTemplate(
+      key,
+      dto.subject,
+      dto.htmlBody,
+    );
+
+    await this.writeAudit(
+      actor,
+      'EMAIL_TEMPLATE_UPDATED',
+      'EmailTemplate',
+      key,
+      meta,
+      { subject: updated.subject },
+    );
+
+    return updated;
+  }
+
+  async resetEmailTemplate(
+    actor: AuthenticatedUser,
+    key: string,
+    meta: AdminRequestMeta,
+  ): Promise<EmailTemplateDto> {
+    if (!this.mailService.isValidTemplateKey(key)) {
+      throw new BadRequestException({
+        code: 'INVALID_EMAIL_TEMPLATE_KEY',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    const reset = await this.mailService.resetTemplate(key);
+
+    await this.writeAudit(
+      actor,
+      'EMAIL_TEMPLATE_RESET',
+      'EmailTemplate',
+      key,
+      meta,
+    );
+
+    return reset;
+  }
+
+  async sendTestEmailTemplate(
+    actor: AuthenticatedUser,
+    key: string,
+    dto: TestEmailTemplateDto,
+  ): Promise<{ sent: boolean; toEmail: string }> {
+    if (!this.mailService.isValidTemplateKey(key)) {
+      throw new BadRequestException({
+        code: 'INVALID_EMAIL_TEMPLATE_KEY',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    const appUrl = (
+      process.env.APP_URL ||
+      process.env.CORS_ORIGINS?.split(',')[0] ||
+      'http://localhost:5173'
+    )
+      .trim()
+      .replace(/\/+$/, '');
+
+    await this.mailService.sendTemplatedEmail(
+      dto.toEmail.trim(),
+      key,
+      {
+        username: actor.username,
+        displayName: actor.username,
+        code: 'TEST-123456',
+        resetUrl: `${appUrl}/login?resetToken=TEST-123456`,
+        ipAddress: '127.0.0.1',
+        userAgent: 'FMKAL Cloud Test Mailer',
+        time: new Date().toLocaleString('tr-TR'),
+        message: 'Bu bir test hatırlatma mesajıdır.',
+      },
+      { throwOnDisabled: true },
+    );
+
+    return { sent: true, toEmail: dto.toEmail.trim() };
   }
 
   async updateMasterApprovalPin(

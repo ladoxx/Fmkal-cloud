@@ -23,6 +23,8 @@ import {
   type AdminUpdateUserRequest,
   type CreateGroupRequest,
   type ProvisionDemoRequest,
+  type TestEmailTemplateRequest,
+  type UpdateEmailTemplateRequest,
   type UpdateMasterApprovalPinRequest,
   type UpdateSmtpConfigRequest,
   type UpdateSystemSettingsRequest,
@@ -274,4 +276,22 @@ export class ProvisionDemoDto implements ProvisionDemoRequest {
   @MinLength(8)
   @MaxLength(128)
   password!: string;
+}
+
+export class UpdateEmailTemplateDto implements UpdateEmailTemplateRequest {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(200)
+  subject!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(50000)
+  htmlBody!: string;
+}
+
+export class TestEmailTemplateDto implements TestEmailTemplateRequest {
+  @IsEmail()
+  @MaxLength(255)
+  toEmail!: string;
 }

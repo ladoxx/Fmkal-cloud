@@ -5,6 +5,8 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  Code2,
+  Eye,
   FlaskConical,
   HardDrive,
   KeyRound,
@@ -15,7 +17,9 @@ import {
   Monitor,
   Plus,
   RefreshCw,
+  RotateCcw,
   Save,
+  Send,
   Settings,
   Shield,
   ShieldCheck,
@@ -32,6 +36,8 @@ import type {
   AdminSystemSettingsDto,
   AdminUserItemDto,
   DemoStatusDto,
+  EmailTemplateDto,
+  EmailTemplateKey,
   PublicLinkDto,
   SmtpConfigDto,
   StoragePoolInfo,
@@ -54,6 +60,7 @@ import {
   deleteAdminUser,
   getAdminSettings,
   getDemoStatus,
+  getEmailTemplates,
   getSmtpConfig,
   listAdminAuditLogs,
   listAdminGroups,
@@ -64,10 +71,13 @@ import {
   provisionDemo,
   removeGroupMember,
   resetDemoNow,
+  resetEmailTemplate,
   revokeAdminPublicLink,
   revokeAdminSession,
+  testEmailTemplate,
   updateAdminSettings,
   updateAdminUser,
+  updateEmailTemplate,
   updateMasterApprovalPin,
   updateSmtpConfig,
 } from './adminApi';
@@ -79,6 +89,63 @@ export interface AdminPanelPageProps {
 }
 
 const BYTES_PER_GB = 1024 * 1024 * 1024;
+
+const EMAIL_TEMPLATE_META: ReadonlyArray<{
+  readonly key: EmailTemplateKey;
+  readonly label: string;
+  readonly description: string;
+}> = [
+  {
+    key: 'PASSWORD_RESET',
+    label: 'Şifremi Unuttum',
+    description: 'Parola sıfırlama talebi yapıldığında gönderilen HTML e-posta.',
+  },
+  {
+    key: 'LOGIN_ALERT',
+    label: 'Giriş Bildirimi',
+    description: 'Hesaba yeni bir cihazdan giriş yapıldığında gönderilen bildirim.',
+  },
+  {
+    key: 'TWO_FACTOR_ALERT',
+    label: '2FA Bildirimi',
+    description: 'İki adımlı doğrulama (2FA) istendiğinde gönderilen güvenlik uyarısı.',
+  },
+  {
+    key: 'REMINDER',
+    label: 'Hatırlatma',
+    description: 'Sistem hatırlatma ve duyuru bildirimleri için kullanılan şablon.',
+  },
+];
+
+const EMAIL_TEMPLATE_PLACEHOLDERS = [
+  '{{siteName}}',
+  '{{username}}',
+  '{{displayName}}',
+  '{{code}}',
+  '{{resetUrl}}',
+  '{{ipAddress}}',
+  '{{userAgent}}',
+  '{{time}}',
+  '{{message}}',
+] as const;
+
+function buildEmailPreviewHtml(html: string, siteName: string): string {
+  const sampleValues: Record<string, string> = {
+    siteName: siteName || 'FMKAL Cloud',
+    username: 'mert',
+    displayName: 'Mert',
+    code: 'RESET-849201',
+    resetUrl: 'https://cloud.fmkal.local/login?resetToken=RESET-849201',
+    ipAddress: '192.168.1.42',
+    userAgent: 'Chrome 134 / Windows 11',
+    time: new Date().toLocaleString('tr-TR'),
+    message: 'Bu, örnek bir hatırlatma mesajıdır.',
+  };
+  return html.replace(
+    /\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g,
+    (_m, key: string) => sampleValues[key] ?? '',
+  );
+}
 
 function formatBytes(sizeBytes: string | number | null): string {
   if (sizeBytes === null) {
@@ -176,6 +243,23 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
   const [smtpSaving, setSmtpSaving] = useState<boolean>(false);
   const [smtpSavedMsg, setSmtpSavedMsg] = useState<string | null>(null);
 
+  // Super Admin Email HTML Templates state
+  const [emailTemplates, setEmailTemplates] = useState<
+    readonly EmailTemplateDto[]
+  >([]);
+  const [selectedTemplateKey, setSelectedTemplateKey] =
+    useState<EmailTemplateKey>('PASSWORD_RESET');
+  const [templateSubject, setTemplateSubject] = useState<string>('');
+  const [templateHtml, setTemplateHtml] = useState<string>('');
+  const [templateSaving, setTemplateSaving] = useState<boolean>(false);
+  const [templateResetting, setTemplateResetting] = useState<boolean>(false);
+  const [templateTestEmail, setTemplateTestEmail] = useState<string>('');
+  const [templateTesting, setTemplateTesting] = useState<boolean>(false);
+  const [templateStatusMsg, setTemplateStatusMsg] = useState<string | null>(
+    null,
+  );
+  const [showTemplatePreview, setShowTemplatePreview] = useState<boolean>(true);
+
   // Cyber-Glass Super Admin Approval Modal state (for regular ADMINs)
   const [approvalOpen, setApprovalOpen] = useState<boolean>(false);
   const [approvalPin, setApprovalPin] = useState<string>('');
@@ -233,6 +317,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         demoData,
         settingsData,
         smtpData,
+        templatesData,
       ] = await Promise.all([
         listAdminUsers(),
         listAdminGroups(),
@@ -243,6 +328,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         getDemoStatus(),
         getAdminSettings(),
         isSuperAdmin ? getSmtpConfig() : Promise.resolve(null),
+        isSuperAdmin ? getEmailTemplates() : Promise.resolve([]),
       ]);
 
       setUsers(usersData);
@@ -266,6 +352,16 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         setSmtpFromEmail(smtpData.fromEmail);
         setSmtpFromName(smtpData.fromName);
         setSmtpEnabled(smtpData.isEnabled);
+      }
+
+      if (templatesData.length > 0) {
+        setEmailTemplates(templatesData);
+        const current =
+          templatesData.find((tpl) => tpl.key === 'PASSWORD_RESET') ??
+          templatesData[0];
+        setSelectedTemplateKey(current.key);
+        setTemplateSubject(current.subject);
+        setTemplateHtml(current.htmlBody);
       }
     } catch (error: unknown) {
       setBannerError(resolveError(error));
@@ -624,6 +720,85 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
       setBannerError(resolveError(error));
     } finally {
       setSmtpSaving(false);
+    }
+  };
+
+  const handleSelectEmailTemplate = (key: EmailTemplateKey): void => {
+    setSelectedTemplateKey(key);
+    setTemplateStatusMsg(null);
+    const found = emailTemplates.find((tpl) => tpl.key === key);
+    if (found) {
+      setTemplateSubject(found.subject);
+      setTemplateHtml(found.htmlBody);
+    }
+  };
+
+  const handleSaveEmailTemplate = async (
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    if (!isSuperAdmin) {
+      return;
+    }
+    setTemplateSaving(true);
+    setTemplateStatusMsg(null);
+    setBannerError(null);
+    try {
+      const updated = await updateEmailTemplate(selectedTemplateKey, {
+        subject: templateSubject.trim(),
+        htmlBody: templateHtml,
+      });
+      setEmailTemplates((prev) =>
+        prev.map((tpl) => (tpl.key === updated.key ? updated : tpl)),
+      );
+      setTemplateSubject(updated.subject);
+      setTemplateHtml(updated.htmlBody);
+      setTemplateStatusMsg('HTML e-posta şablonu kaydedildi.');
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setTemplateSaving(false);
+    }
+  };
+
+  const handleResetEmailTemplate = async (): Promise<void> => {
+    if (!isSuperAdmin) {
+      return;
+    }
+    setTemplateResetting(true);
+    setTemplateStatusMsg(null);
+    setBannerError(null);
+    try {
+      const reset = await resetEmailTemplate(selectedTemplateKey);
+      setEmailTemplates((prev) =>
+        prev.map((tpl) => (tpl.key === reset.key ? reset : tpl)),
+      );
+      setTemplateSubject(reset.subject);
+      setTemplateHtml(reset.htmlBody);
+      setTemplateStatusMsg('Şablon varsayılan HTML tasarımına sıfırlandı.');
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setTemplateResetting(false);
+    }
+  };
+
+  const handleSendTestEmail = async (): Promise<void> => {
+    if (!isSuperAdmin || !templateTestEmail.trim()) {
+      return;
+    }
+    setTemplateTesting(true);
+    setTemplateStatusMsg(null);
+    setBannerError(null);
+    try {
+      const result = await testEmailTemplate(selectedTemplateKey, {
+        toEmail: templateTestEmail.trim(),
+      });
+      setTemplateStatusMsg(`Test e-postası gönderildi: ${result.toEmail}`);
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setTemplateTesting(false);
     }
   };
 
@@ -1586,6 +1761,191 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                     >
                       {t('common.save')}
                     </GlassButton>
+                  </div>
+                </form>
+              </AmbientGlowCard>
+
+              {/* SUPER_ADMIN ONLY: Customizable SMTP HTML Email Templates */}
+              <AmbientGlowCard
+                glow="emerald"
+                glowIntensity="subtle"
+                padding="md"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+                  <div>
+                    <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] flex items-center gap-2">
+                      <Code2 size={15} aria-hidden="true" />
+                      <span>E-posta HTML Şablonları (SMTP)</span>
+                    </h2>
+                    <p className="mt-1 text-xs text-[var(--fmkal-text-secondary)]">
+                      Şifremi unuttum, giriş bildirimi, 2FA ve hatırlatma
+                      e-postalarının HTML tasarımını doğrudan buradan
+                      düzenleyebilirsiniz.
+                    </p>
+                  </div>
+
+                  <GlassButton
+                    type="button"
+                    variant="glass"
+                    size="sm"
+                    onClick={() => setShowTemplatePreview((prev) => !prev)}
+                    leftIcon={<Eye size={14} />}
+                  >
+                    {showTemplatePreview ? 'Önizlemeyi Gizle' : 'Canlı Önizleme'}
+                  </GlassButton>
+                </div>
+
+                {/* Template Selector */}
+                <div className="flex flex-wrap gap-2 mb-4">
+                  {EMAIL_TEMPLATE_META.map((meta) => {
+                    const active = selectedTemplateKey === meta.key;
+                    const tplInfo = emailTemplates.find(
+                      (item) => item.key === meta.key,
+                    );
+                    return (
+                      <button
+                        key={meta.key}
+                        type="button"
+                        onClick={() => handleSelectEmailTemplate(meta.key)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[var(--fmkal-accent-emerald-soft)] border-[var(--fmkal-accent-emerald)] text-[var(--fmkal-text-primary)]'
+                            : 'bg-[var(--fmkal-surface-input)] border-[var(--fmkal-border-subtle)] text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)]'
+                        }`}
+                      >
+                        {meta.label}
+                        {tplInfo?.isCustomized ? ' •' : ''}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <p className="mb-3 text-[11px] text-[var(--fmkal-text-muted)]">
+                  {
+                    EMAIL_TEMPLATE_META.find(
+                      (m) => m.key === selectedTemplateKey,
+                    )?.description
+                  }
+                </p>
+
+                {templateStatusMsg && (
+                  <div className="mb-3 flex items-center gap-2 px-3 py-2 rounded-xl text-xs bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]">
+                    <CheckCircle2 size={14} aria-hidden="true" />
+                    <span>{templateStatusMsg}</span>
+                  </div>
+                )}
+
+                <form
+                  onSubmit={(e) => void handleSaveEmailTemplate(e)}
+                  className="flex flex-col gap-3"
+                >
+                  <GlassInput
+                    size="sm"
+                    label="E-posta Konusu (Subject)"
+                    value={templateSubject}
+                    onChange={(e) => setTemplateSubject(e.target.value)}
+                    required
+                  />
+
+                  {/* Clickable Placeholders */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] text-[var(--fmkal-text-muted)] mr-1">
+                      Değişkenler:
+                    </span>
+                    {EMAIL_TEMPLATE_PLACEHOLDERS.map((token) => (
+                      <button
+                        key={token}
+                        type="button"
+                        onClick={() =>
+                          setTemplateHtml((prev) => `${prev}${token}`)
+                        }
+                        className="px-2 py-0.5 rounded-lg text-[11px] font-mono bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-subtle)] text-[var(--fmkal-accent-electric)] hover:border-[var(--fmkal-accent-electric)] cursor-pointer"
+                        title="HTML içine ekle"
+                      >
+                        {token}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div
+                    className={`grid gap-3 ${showTemplatePreview ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1'}`}
+                  >
+                    <div className="flex flex-col gap-1.5">
+                      <label className="text-xs font-medium text-[var(--fmkal-text-secondary)]">
+                        HTML İçeriği
+                      </label>
+                      <textarea
+                        value={templateHtml}
+                        onChange={(e) => setTemplateHtml(e.target.value)}
+                        rows={14}
+                        required
+                        spellCheck={false}
+                        className="w-full rounded-xl p-3 text-xs font-mono bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-subtle)] text-[var(--fmkal-text-primary)] focus:outline-none focus:border-[var(--fmkal-accent-emerald)] resize-y"
+                      />
+                    </div>
+
+                    {showTemplatePreview && (
+                      <div className="flex flex-col gap-1.5">
+                        <span className="text-xs font-medium text-[var(--fmkal-text-secondary)]">
+                          Canlı Önizleme (Güvenli Sandbox)
+                        </span>
+                        <iframe
+                          sandbox=""
+                          title="Email HTML Preview"
+                          srcDoc={buildEmailPreviewHtml(
+                            templateHtml,
+                            siteName || settings?.siteName || 'FMKAL Cloud',
+                          )}
+                          className="w-full h-[310px] rounded-xl border border-[var(--fmkal-border-subtle)] bg-[#0b1220]"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[var(--fmkal-surface-divider)]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <GlassInput
+                        size="sm"
+                        type="email"
+                        placeholder="test@ornek.com"
+                        value={templateTestEmail}
+                        onChange={(e) => setTemplateTestEmail(e.target.value)}
+                      />
+                      <GlassButton
+                        type="button"
+                        variant="glass"
+                        size="sm"
+                        loading={templateTesting}
+                        disabled={!templateTestEmail.trim()}
+                        onClick={() => void handleSendTestEmail()}
+                        leftIcon={<Send size={14} />}
+                      >
+                        Test Gönder
+                      </GlassButton>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <GlassButton
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        loading={templateResetting}
+                        onClick={() => void handleResetEmailTemplate()}
+                        leftIcon={<RotateCcw size={14} />}
+                      >
+                        Varsayılana Sıfırla
+                      </GlassButton>
+
+                      <GlassButton
+                        type="submit"
+                        variant="emerald"
+                        size="sm"
+                        loading={templateSaving}
+                        leftIcon={<Save size={14} />}
+                      >
+                        Şablonu Kaydet
+                      </GlassButton>
+                    </div>
                   </div>
                 </form>
               </AmbientGlowCard>

@@ -5,9 +5,11 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  KeyRound,
   Languages,
   Lock,
   LogIn,
+  Mail,
   Moon,
   ShieldCheck,
   Sun,
@@ -30,7 +32,7 @@ import {
   setAppLocale,
 } from '../../i18n';
 import type { SupportedLocale } from '../../i18n';
-import { isApiError } from '../../lib/apiClient';
+import { apiRequest, isApiError } from '../../lib/apiClient';
 import { useAuth } from '../../stores/authStore';
 
 const REMEMBERED_IDENTIFIER_KEY = 'fmkal.remembered_identifier';
@@ -69,10 +71,38 @@ export function LoginPage() {
   const [otpError, setOtpError] = useState<string | null>(null);
   const isVerifyingOtpRef = useRef<boolean>(false);
 
+  // Forgot / Reset Password Modal state
+  const [forgotOpen, setForgotOpen] = useState<boolean>(false);
+  const [forgotStep, setForgotStep] = useState<'request' | 'reset'>('request');
+  const [forgotIdentifier, setForgotIdentifier] = useState<string>('');
+  const [resetTokenInput, setResetTokenInput] = useState<string>('');
+  const [resetNewPassword, setResetNewPassword] = useState<string>('');
+  const [forgotBusy, setForgotBusy] = useState<boolean>(false);
+  const [forgotMessage, setForgotMessage] = useState<string | null>(null);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+
   useEffect(() => {
     return subscribeThemeChange((nextTheme) => {
       setTheme(nextTheme);
     });
+  }, []);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const tokenFromUrl = params.get('resetToken')?.trim();
+      if (tokenFromUrl) {
+        setResetTokenInput(tokenFromUrl);
+        setForgotStep('reset');
+        setForgotOpen(true);
+        params.delete('resetToken');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, '', nextUrl);
+      }
+    } catch {
+      // Ignore URL parsing issues
+    }
   }, []);
 
   const handleToggleTheme = (): void => {
@@ -174,6 +204,78 @@ export function LoginPage() {
     setOtpCode('');
     setOtpError(null);
     setOtpModalState('default');
+  };
+
+  const handleOpenForgotModal = (): void => {
+    setForgotIdentifier(identifier.trim());
+    setForgotStep('request');
+    setForgotMessage(null);
+    setForgotError(null);
+    setForgotOpen(true);
+  };
+
+  const handleCloseForgotModal = (): void => {
+    if (forgotBusy) {
+      return;
+    }
+    setForgotOpen(false);
+    setForgotError(null);
+    setForgotMessage(null);
+    setResetNewPassword('');
+  };
+
+  const handleRequestResetCode = async (
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    const trimmed = forgotIdentifier.trim();
+    if (!trimmed) {
+      return;
+    }
+    setForgotBusy(true);
+    setForgotError(null);
+    setForgotMessage(null);
+    try {
+      await apiRequest<{ sent: boolean }>('/auth/forgot-password', {
+        method: 'POST',
+        body: { identifier: trimmed },
+      });
+      setForgotMessage(t('auth.resetCodeSent'));
+      setForgotStep('reset');
+    } catch (error: unknown) {
+      setForgotError(resolveError(error, t('common.errorGeneric')));
+    } finally {
+      setForgotBusy(false);
+    }
+  };
+
+  const handleConfirmResetPassword = async (
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    const token = resetTokenInput.trim();
+    if (!token || resetNewPassword.length < 8) {
+      return;
+    }
+    setForgotBusy(true);
+    setForgotError(null);
+    setForgotMessage(null);
+    try {
+      await apiRequest<{ reset: boolean }>('/auth/reset-password', {
+        method: 'POST',
+        body: {
+          token,
+          newPassword: resetNewPassword,
+        },
+      });
+      setForgotMessage(t('auth.resetPasswordSuccess'));
+      setResetTokenInput('');
+      setResetNewPassword('');
+    } catch (error: unknown) {
+      setForgotError(resolveError(error, t('errors.invalidToken')));
+    } finally {
+      setForgotBusy(false);
+    }
   };
 
   return (
@@ -291,28 +393,39 @@ export function LoginPage() {
                 }
               />
 
-              <label className="flex items-center gap-2.5 text-sm text-[var(--fmkal-text-secondary)] select-none cursor-pointer w-fit">
-                <input
-                  type="checkbox"
-                  checked={rememberMe}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setRememberMe(checked);
-                    if (!checked) {
-                      try {
-                        window.localStorage.removeItem(
-                          REMEMBERED_IDENTIFIER_KEY,
-                        );
-                      } catch {
-                        // ignore
+              <div className="flex items-center justify-between gap-2">
+                <label className="flex items-center gap-2.5 text-sm text-[var(--fmkal-text-secondary)] select-none cursor-pointer w-fit">
+                  <input
+                    type="checkbox"
+                    checked={rememberMe}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setRememberMe(checked);
+                      if (!checked) {
+                        try {
+                          window.localStorage.removeItem(
+                            REMEMBERED_IDENTIFIER_KEY,
+                          );
+                        } catch {
+                          // ignore
+                        }
                       }
-                    }
-                  }}
+                    }}
+                    disabled={isSubmitting}
+                    className="h-4 w-4 rounded accent-[var(--fmkal-accent-emerald)] cursor-pointer"
+                  />
+                  <span>{t('auth.rememberMe')}</span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={handleOpenForgotModal}
                   disabled={isSubmitting}
-                  className="h-4 w-4 rounded accent-[var(--fmkal-accent-emerald)] cursor-pointer"
-                />
-                <span>{t('auth.rememberMe')}</span>
-              </label>
+                  className="text-xs font-medium text-[var(--fmkal-accent-electric)] hover:underline cursor-pointer"
+                >
+                  {t('auth.forgotPassword')}
+                </button>
+              </div>
 
               <div className="pt-1">
                 <GlassButton
@@ -430,6 +543,148 @@ export function LoginPage() {
             >
               {otpError}
             </p>
+          )}
+        </div>
+      </CyberGlassModal>
+
+      {/* Forgot / Reset Password Modal */}
+      <CyberGlassModal
+        open={forgotOpen}
+        onClose={handleCloseForgotModal}
+        closeAriaLabel={t('common.close')}
+        state={forgotError ? 'error' : forgotMessage ? 'verified' : 'default'}
+        maxWidth="md"
+        title={t('auth.forgotPasswordTitle')}
+        subtitle={t('auth.forgotPasswordSubtitle')}
+        headerIcon={
+          forgotStep === 'request' ? <Mail size={20} /> : <KeyRound size={20} />
+        }
+      >
+        <div className="flex flex-col gap-4 py-1">
+          {forgotMessage !== null && (
+            <div
+              role="status"
+              className="rounded-xl px-3.5 py-2.5 text-xs border flex items-start gap-2"
+              style={{
+                background: 'var(--fmkal-accent-emerald-soft)',
+                borderColor: 'var(--fmkal-accent-emerald)',
+                color: 'var(--fmkal-text-primary)',
+              }}
+            >
+              <CheckCircle2
+                size={15}
+                className="shrink-0 mt-0.5 text-[var(--fmkal-accent-emerald)]"
+              />
+              <span>{forgotMessage}</span>
+            </div>
+          )}
+
+          {forgotError !== null && (
+            <div
+              role="alert"
+              className="rounded-xl px-3.5 py-2.5 text-xs border"
+              style={{
+                background: 'var(--fmkal-accent-danger-soft)',
+                borderColor: 'var(--fmkal-accent-danger)',
+                color: 'var(--fmkal-text-primary)',
+              }}
+            >
+              {forgotError}
+            </div>
+          )}
+
+          {forgotStep === 'request' ? (
+            <form
+              onSubmit={(e) => void handleRequestResetCode(e)}
+              className="flex flex-col gap-3"
+            >
+              <GlassInput
+                label={t('auth.identifierLabel')}
+                placeholder={t('auth.identifierPlaceholder')}
+                value={forgotIdentifier}
+                onChange={(e) => setForgotIdentifier(e.target.value)}
+                leftIcon={<User size={15} />}
+                required
+                disabled={forgotBusy}
+              />
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotStep('reset');
+                    setForgotError(null);
+                  }}
+                  className="text-xs text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)] underline cursor-pointer"
+                >
+                  {t('auth.haveResetCode')}
+                </button>
+
+                <GlassButton
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  loading={forgotBusy}
+                  leftIcon={<Mail size={14} />}
+                >
+                  {t('auth.sendResetCode')}
+                </GlassButton>
+              </div>
+            </form>
+          ) : (
+            <form
+              onSubmit={(e) => void handleConfirmResetPassword(e)}
+              className="flex flex-col gap-3"
+            >
+              <GlassInput
+                label={t('auth.resetCodeLabel')}
+                placeholder={t('auth.resetCodePlaceholder')}
+                value={resetTokenInput}
+                onChange={(e) => setResetTokenInput(e.target.value)}
+                leftIcon={<KeyRound size={15} />}
+                required
+                disabled={forgotBusy}
+              />
+
+              <GlassInput
+                type="password"
+                label={t('auth.newPasswordLabel')}
+                placeholder={t('auth.newPasswordPlaceholder')}
+                value={resetNewPassword}
+                onChange={(e) => setResetNewPassword(e.target.value)}
+                leftIcon={<Lock size={15} />}
+                minLength={8}
+                required
+                disabled={forgotBusy}
+              />
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForgotStep('request');
+                    setForgotError(null);
+                  }}
+                  className="text-xs text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)] underline cursor-pointer"
+                >
+                  {t('common.back')}
+                </button>
+
+                <GlassButton
+                  type="submit"
+                  variant="emerald"
+                  size="sm"
+                  loading={forgotBusy}
+                  disabled={
+                    resetTokenInput.trim().length < 8 ||
+                    resetNewPassword.length < 8
+                  }
+                  leftIcon={<KeyRound size={14} />}
+                >
+                  {t('auth.resetPasswordSubmit')}
+                </GlassButton>
+              </div>
+            </form>
           )}
         </div>
       </CyberGlassModal>

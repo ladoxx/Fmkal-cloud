@@ -7,7 +7,9 @@ import {
   MinLength,
 } from 'class-validator';
 import type {
+  ForgotPasswordRequest,
   LoginRequest,
+  ResetPasswordRequest,
   SetupCompleteRequest,
   SetupVerifyTokenRequest,
   Verify2faRequest,
@@ -91,4 +93,25 @@ export class Verify2faDto implements Verify2faRequest {
   @IsString()
   @Matches(/^\d{6}$/, { message: 'code must be a 6-digit numeric TOTP code' })
   code!: string;
+}
+
+export class ForgotPasswordDto implements ForgotPasswordRequest {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  identifier!: string;
+}
+
+export class ResetPasswordDto implements ResetPasswordRequest {
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(8)
+  @MaxLength(128)
+  token!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(8)
+  @MaxLength(128)
+  newPassword!: string;
 }

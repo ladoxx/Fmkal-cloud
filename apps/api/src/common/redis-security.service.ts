@@ -241,6 +241,44 @@ export class RedisSecurityService implements ThrottlerStorage, OnModuleDestroy {
     }
   }
 
+  /**
+   * Stores a single-use password reset token hash mapped to a userId (default 15m TTL).
+   */
+  async registerPasswordResetToken(
+    tokenHash: string,
+    userId: string,
+    ttlSec = 900,
+  ): Promise<void> {
+    await this.setString(`fmkal:pwreset:${tokenHash}`, userId, ttlSec);
+  }
+
+  async consumePasswordResetToken(tokenHash: string): Promise<string | null> {
+    const key = `fmkal:pwreset:${tokenHash}`;
+    if (this.redis && this.redisReady) {
+      try {
+        const script = `
+          local v = redis.call('GET', KEYS[1])
+          if v then
+            redis.call('DEL', KEYS[1])
+            return v
+          end
+          return nil
+        `;
+        const res = await this.redis.eval(script, 1, key);
+        return typeof res === 'string' && res.length > 0 ? res : null;
+      } catch {
+        // Fallback below
+      }
+    }
+
+    const userId = this.getMemory(key);
+    if (!userId) {
+      return null;
+    }
+    this.memoryStore.delete(key);
+    return userId;
+  }
+
   private async getString(key: string): Promise<string | null> {
     if (this.redis && this.redisReady) {
       try {

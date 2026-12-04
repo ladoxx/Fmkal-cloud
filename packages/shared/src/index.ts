@@ -27,6 +27,38 @@ export enum StoragePoolType {
   DEMO_SANDBOX = 'DEMO_SANDBOX',
 }
 
+export type EmailTemplateKey =
+  | 'PASSWORD_RESET'
+  | 'LOGIN_ALERT'
+  | 'TWO_FACTOR_ALERT'
+  | 'REMINDER';
+
+export interface EmailTemplateDto {
+  readonly key: EmailTemplateKey;
+  readonly subject: string;
+  readonly htmlBody: string;
+  readonly isCustomized: boolean;
+  readonly updatedAt: string | null;
+}
+
+export interface UpdateEmailTemplateRequest {
+  readonly subject: string;
+  readonly htmlBody: string;
+}
+
+export interface TestEmailTemplateRequest {
+  readonly toEmail: string;
+}
+
+export interface ForgotPasswordRequest {
+  readonly identifier: string;
+}
+
+export interface ResetPasswordRequest {
+  readonly token: string;
+  readonly newPassword: string;
+}
+
 export enum SupportedLocale {
   TR = 'tr',
   EN = 'en',

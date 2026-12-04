@@ -22,7 +22,12 @@ import {
   CurrentUser,
   type AuthenticatedUser,
 } from './decorators/current-user.decorator';
-import { LoginDto, Verify2faDto } from './dto/auth.dto';
+import {
+  ForgotPasswordDto,
+  LoginDto,
+  ResetPasswordDto,
+  Verify2faDto,
+} from './dto/auth.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import {
   AuthService,
@@ -128,6 +133,42 @@ export class AuthController {
     return {
       success: true,
       data: { loggedOut: true },
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('forgot-password')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  async forgotPassword(
+    @Body() dto: ForgotPasswordDto,
+    @Req() req: Request,
+  ): Promise<ApiResponse<{ requested: boolean }>> {
+    const data = await this.authService.forgotPassword(
+      dto,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('reset-password')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  async resetPassword(
+    @Body() dto: ResetPasswordDto,
+    @Req() req: Request,
+  ): Promise<ApiResponse<{ reset: boolean }>> {
+    const data = await this.authService.resetPassword(
+      dto,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
       timestamp: new Date().toISOString(),
     };
   }

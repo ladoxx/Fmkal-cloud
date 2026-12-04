@@ -420,6 +420,15 @@ model SmtpConfig {
   @@map("smtp_config")
 }
 
+model EmailTemplate {
+  key       String   @id
+  subject   String
+  htmlBody  String   @db.Text
+  updatedAt DateTime @updatedAt
+
+  @@map("email_templates")
+}
+
 model AuditLog {
   id                  String   @id @default(uuid())
   actorId             String?

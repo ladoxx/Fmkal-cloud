@@ -22,6 +22,7 @@ import {
   type AdminSystemSettingsDto,
   type AdminUserItemDto,
   type ApiResponse,
+  type EmailTemplateDto,
   type PublicLinkDto,
   type SmtpConfigDto,
   type StoragePoolInfo,
@@ -43,6 +44,8 @@ import {
   AdminUpdateStoragePoolDto,
   AdminUpdateUserDto,
   CreateGroupDto,
+  TestEmailTemplateDto,
+  UpdateEmailTemplateDto,
   UpdateMasterApprovalPinDto,
   UpdateSmtpConfigDto,
   UpdateSystemSettingsDto,
@@ -398,6 +401,76 @@ export class AdminController {
       dto,
       this.extractMeta(req),
     );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Get('email-templates')
+  @Roles(UserRole.SUPER_ADMIN)
+  async listEmailTemplates(): Promise<ApiResponse<EmailTemplateDto[]>> {
+    const data = await this.adminService.listEmailTemplates();
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Put('email-templates/:key')
+  @Roles(UserRole.SUPER_ADMIN)
+  @UseGuards(SuperAdminApprovalGuard)
+  async updateEmailTemplate(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('key') key: string,
+    @Body() dto: UpdateEmailTemplateDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ApiResponse<EmailTemplateDto>> {
+    const data = await this.adminService.updateEmailTemplate(
+      actor,
+      key,
+      dto,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('email-templates/:key/reset')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.SUPER_ADMIN)
+  @UseGuards(SuperAdminApprovalGuard)
+  async resetEmailTemplate(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('key') key: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ApiResponse<EmailTemplateDto>> {
+    const data = await this.adminService.resetEmailTemplate(
+      actor,
+      key,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('email-templates/:key/test')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.SUPER_ADMIN)
+  async sendTestEmailTemplate(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('key') key: string,
+    @Body() dto: TestEmailTemplateDto,
+  ): Promise<ApiResponse<{ sent: boolean; toEmail: string }>> {
+    const data = await this.adminService.sendTestEmailTemplate(actor, key, dto);
     return {
       success: true,
       data,

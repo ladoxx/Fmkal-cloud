@@ -1,17 +1,27 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
-import type {
-  AuthUserProfile,
-  LoginResponse,
-  ShareDiscoveryPolicy,
+import {
   UserRole,
+  type AuthUserProfile,
+  type LoginResponse,
+  type ShareDiscoveryPolicy,
 } from '@fmkal/shared';
 import type { User } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisSecurityService } from '../../common/redis-security.service';
 import { CryptoService } from '../security/crypto.service';
-import type { LoginDto, Verify2faDto } from './dto/auth.dto';
+import { MailService } from '../security/mail.service';
+import type {
+  ForgotPasswordDto,
+  LoginDto,
+  ResetPasswordDto,
+  Verify2faDto,
+} from './dto/auth.dto';
 
 export interface AuthRequestMeta {
   ipAddress: string | null;
@@ -53,6 +63,7 @@ export class AuthService {
     private readonly configService: ConfigService,
     private readonly crypto: CryptoService,
     private readonly redisSecurity: RedisSecurityService,
+    private readonly mailService: MailService,
   ) {
     this.accessTtl = this.configService.get<string>('JWT_ACCESS_TTL', '15m');
     const rawRefreshTtl = this.configService.get<string>(
@@ -140,6 +151,15 @@ export class AuthService {
         },
         { expiresIn: '5m' },
       );
+
+      if (user.role !== UserRole.DEMO && user.email) {
+        void this.mailService.sendTemplatedEmail(user.email, 'TWO_FACTOR_ALERT', {
+          username: user.username,
+          displayName: user.displayName,
+          ipAddress: meta.ipAddress ?? '—',
+          userAgent: meta.userAgent ?? '—',
+        });
+      }
 
       return {
         response: {
@@ -427,6 +447,111 @@ export class AuthService {
     return this.toAuthUserProfile(user);
   }
 
+  async forgotPassword(
+    dto: ForgotPasswordDto,
+    meta: AuthRequestMeta,
+  ): Promise<{ requested: boolean }> {
+    const normalized = dto.identifier.trim().toLowerCase();
+    const user = await this.prisma.user.findFirst({
+      where: {
+        isActive: true,
+        OR: [{ username: normalized }, { email: normalized }],
+      },
+      select: {
+        id: true,
+        username: true,
+        displayName: true,
+        email: true,
+        role: true,
+      },
+    });
+
+    // Always return generic success to prevent account enumeration; never reset DEMO account
+    if (!user || user.role === UserRole.DEMO || !user.email) {
+      return { requested: true };
+    }
+
+    const rawToken = this.crypto.randomToken(12);
+    const tokenHash = this.crypto.sha256(rawToken);
+    await this.redisSecurity.registerPasswordResetToken(tokenHash, user.id, 900);
+
+    const domain =
+      this.configService.get<string>('FMKAL_DOMAIN')?.trim() || 'cloud.fmkal.com';
+    const resetUrl = `https://${domain}/?resetToken=${encodeURIComponent(rawToken)}`;
+
+    void this.mailService.sendTemplatedEmail(user.email, 'PASSWORD_RESET', {
+      username: user.username,
+      displayName: user.displayName,
+      code: rawToken,
+      resetUrl,
+      ipAddress: meta.ipAddress ?? '—',
+      userAgent: meta.userAgent ?? '—',
+    });
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorId: user.id,
+        action: 'PASSWORD_RESET_REQUESTED',
+        targetType: 'User',
+        targetId: user.id,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+      },
+    });
+
+    return { requested: true };
+  }
+
+  async resetPassword(
+    dto: ResetPasswordDto,
+    meta: AuthRequestMeta,
+  ): Promise<{ reset: boolean }> {
+    const tokenHash = this.crypto.sha256(dto.token.trim());
+    const userId = await this.redisSecurity.consumePasswordResetToken(tokenHash);
+    if (!userId) {
+      throw new BadRequestException({
+        code: 'INVALID_RESET_TOKEN',
+        messageKey: 'auth.errors.invalidToken',
+      });
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, isActive: true, role: true },
+    });
+
+    if (!user || !user.isActive || user.role === UserRole.DEMO) {
+      throw new BadRequestException({
+        code: 'INVALID_RESET_TOKEN',
+        messageKey: 'auth.errors.invalidToken',
+      });
+    }
+
+    const nextHash = await this.crypto.hashSecret(dto.newPassword);
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash: nextHash },
+      }),
+      this.prisma.session.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      }),
+      this.prisma.auditLog.create({
+        data: {
+          actorId: user.id,
+          action: 'PASSWORD_RESET_COMPLETED',
+          targetType: 'User',
+          targetId: user.id,
+          ipAddress: meta.ipAddress,
+          userAgent: meta.userAgent,
+        },
+      }),
+    ]);
+
+    return { reset: true };
+  }
+
   private async createAuthenticatedSession(
     user: User,
     meta: AuthRequestMeta,
@@ -466,6 +591,15 @@ export class AuthService {
     });
 
     const accessToken = await this.signAccessToken(updatedUser, session.id);
+
+    if (updatedUser.role !== UserRole.DEMO && updatedUser.email) {
+      void this.mailService.sendTemplatedEmail(updatedUser.email, 'LOGIN_ALERT', {
+        username: updatedUser.username,
+        displayName: updatedUser.displayName,
+        ipAddress: meta.ipAddress ?? '—',
+        userAgent: meta.userAgent ?? '—',
+      });
+    }
 
     return {
       response: {
