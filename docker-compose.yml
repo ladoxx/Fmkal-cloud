@@ -1,9 +1,8 @@
 # ==============================================================================
-# FMKAL Cloud — Docker Compose (Tek Seferde Tam Kurulum)
+# FMKAL Cloud — Docker Compose (Tek Seferde Tam Kurulum / Coolify Uyumlu)
 # ==============================================================================
-# Tek komutla tüm çekirdek + güvenlik + ofis servislerini (PostgreSQL, Redis,
-# ClamAV, OnlyOffice, API, Web, Nginx) otomatik olarak kurar ve başlatır:
-#   docker compose up -d --build
+# Tüm servisler `fmkal-*` ön ekiyle isimlendirilmiştir (Coolify & docker ps'de
+# kolayca ayırt edilir). İç ağ alias'ları sayesinde mevcut bağlantılar korunur.
 # ==============================================================================
 
 name: fmkal-cloud
@@ -12,7 +11,7 @@ services:
   # ----------------------------------------------------------------------------
   # 1. PostgreSQL 16 (Veritabanı)
   # ----------------------------------------------------------------------------
-  postgres:
+  fmkal-postgres:
     image: postgres:16-alpine
     container_name: fmkal-postgres
     restart: unless-stopped
@@ -32,12 +31,14 @@ services:
       retries: 5
       start_period: 10s
     networks:
-      - fmkal-internal
+      fmkal-internal:
+        aliases:
+          - postgres
 
   # ----------------------------------------------------------------------------
   # 2. Redis 7 (Önbellek, Kuyruk & Oturum — AOF Kalıcılık)
   # ----------------------------------------------------------------------------
-  redis:
+  fmkal-redis:
     image: redis:7-alpine
     container_name: fmkal-redis
     restart: unless-stopped
@@ -69,12 +70,14 @@ services:
       retries: 5
       start_period: 5s
     networks:
-      - fmkal-internal
+      fmkal-internal:
+        aliases:
+          - redis
 
   # ----------------------------------------------------------------------------
-  # 3. FMKAL API (NestJS — Non-Root, Harici SSD & İzole Demo Sandbox)
+  # 3. FMKAL API (NestJS — Non-Root, Kalıcı Depolama & İzole Demo Sandbox)
   # ----------------------------------------------------------------------------
-  api:
+  fmkal-api:
     build:
       context: .
       dockerfile: infra/docker/api.Dockerfile
@@ -86,13 +89,13 @@ services:
     cap_drop:
       - ALL
     depends_on:
-      postgres:
+      fmkal-postgres:
         condition: service_healthy
-      redis:
+      fmkal-redis:
         condition: service_healthy
-      clamav:
+      fmkal-clamav:
         condition: service_started
-      onlyoffice:
+      fmkal-onlyoffice:
         condition: service_started
     environment:
       NODE_ENV: ${NODE_ENV:-production}
@@ -126,12 +129,14 @@ services:
       # Demo 5 Katmanlı Sandbox: 2 GB tavan, çalıştırma/SUID/aygıt engelli izole alan
       - /mnt/fmkal/demo:rw,noexec,nosuid,nodev,size=2g,uid=1001,gid=1001
     networks:
-      - fmkal-internal
+      fmkal-internal:
+        aliases:
+          - api
 
   # ----------------------------------------------------------------------------
   # 4. FMKAL Web (Statik Nginx SPA — Non-Root, Read-Only FS)
   # ----------------------------------------------------------------------------
-  web:
+  fmkal-web:
     build:
       context: .
       dockerfile: infra/docker/web.Dockerfile
@@ -148,12 +153,14 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=64m,uid=1001,gid=1001
     networks:
-      - fmkal-internal
+      fmkal-internal:
+        aliases:
+          - web
 
   # ----------------------------------------------------------------------------
   # 5. Reverse Proxy (Nginx 1.27 — Tek Giriş Noktası / Cloudflare Tunnel Hedefi)
   # ----------------------------------------------------------------------------
-  proxy:
+  fmkal-proxy:
     build:
       context: .
       dockerfile: infra/docker/proxy.Dockerfile
@@ -168,9 +175,9 @@ services:
     cap_add:
       - NET_BIND_SERVICE
     depends_on:
-      - api
-      - web
-      - onlyoffice
+      - fmkal-api
+      - fmkal-web
+      - fmkal-onlyoffice
     expose:
       - "80"
     ports:
@@ -185,12 +192,14 @@ services:
       retries: 3
       start_period: 10s
     networks:
-      - fmkal-internal
+      fmkal-internal:
+        aliases:
+          - proxy
 
   # ----------------------------------------------------------------------------
   # 6. ClamAV Antivirüs (Demo & File Drop Tarama — Varsayılan Aktif)
   # ----------------------------------------------------------------------------
-  clamav:
+  fmkal-clamav:
     image: clamav/clamav:stable
     container_name: fmkal-clamav
     restart: unless-stopped
@@ -205,12 +214,14 @@ services:
       retries: 5
       start_period: 180s
     networks:
-      - fmkal-internal
+      fmkal-internal:
+        aliases:
+          - clamav
 
   # ----------------------------------------------------------------------------
   # 7. OnlyOffice Document Server (Ofis Düzenleme — Varsayılan Aktif)
   # ----------------------------------------------------------------------------
-  onlyoffice:
+  fmkal-onlyoffice:
     image: onlyoffice/documentserver:8.2
     container_name: fmkal-onlyoffice
     restart: unless-stopped
@@ -231,7 +242,9 @@ services:
       retries: 5
       start_period: 90s
     networks:
-      - fmkal-internal
+      fmkal-internal:
+        aliases:
+          - onlyoffice
 
 volumes:
   fmkal_main_storage:
