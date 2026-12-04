@@ -1,6 +1,6 @@
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useState } from 'react';
-import type { CSSProperties, ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import type { CSSProperties, PointerEvent, ReactNode } from 'react';
 import type { AmbientGlowVariant } from './AmbientGlowCard';
 import { CircularQuotaRing } from './CircularQuotaRing';
 
@@ -52,6 +52,8 @@ export interface FloatingGlassDockProps {
   readonly onExpandedChange?: (expanded: boolean) => void;
   /** Enables Ctrl+B / Cmd+B shortcut to toggle compact/expanded dock (default: true) */
   readonly enableKeyboardShortcut?: boolean;
+  /** Automatically expands the dock when hovered with a mouse pointer (default: true) */
+  readonly expandOnHover?: boolean;
   readonly navAriaLabel: string;
   readonly toggleExpandAriaLabel: string;
   readonly quickDotsAriaLabel?: string;
@@ -114,6 +116,7 @@ export function FloatingGlassDock({
   defaultExpanded = false,
   onExpandedChange,
   enableKeyboardShortcut = true,
+  expandOnHover = true,
   navAriaLabel,
   toggleExpandAriaLabel,
   quickDotsAriaLabel,
@@ -121,14 +124,55 @@ export function FloatingGlassDock({
 }: FloatingGlassDockProps) {
   const [uncontrolledExpanded, setUncontrolledExpanded] =
     useState<boolean>(defaultExpanded);
+  const [hoverExpanded, setHoverExpanded] = useState<boolean>(false);
+  const hoverCloseTimerRef = useRef<number | null>(null);
   const [tooltip, setTooltip] = useState<{
     readonly label: string;
     readonly top: number;
     readonly left: number;
   } | null>(null);
 
-  const isExpanded =
+  const pinnedExpanded =
     controlledExpanded !== undefined ? controlledExpanded : uncontrolledExpanded;
+  const isExpanded = pinnedExpanded || hoverExpanded;
+
+  const clearHoverTimer = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearHoverTimer();
+    };
+  }, [clearHoverTimer]);
+
+  const handleDockPointerEnter = useCallback(
+    (event: PointerEvent<HTMLElement>) => {
+      if (!expandOnHover || event.pointerType !== 'mouse') {
+        return;
+      }
+      clearHoverTimer();
+      setHoverExpanded(true);
+    },
+    [clearHoverTimer, expandOnHover],
+  );
+
+  const handleDockPointerLeave = useCallback(
+    (event: PointerEvent<HTMLElement>) => {
+      if (!expandOnHover || event.pointerType !== 'mouse') {
+        return;
+      }
+      clearHoverTimer();
+      hoverCloseTimerRef.current = window.setTimeout(() => {
+        setHoverExpanded(false);
+        hoverCloseTimerRef.current = null;
+      }, 140);
+    },
+    [clearHoverTimer, expandOnHover],
+  );
 
   const showItemTooltip = (label: string, el: HTMLElement): void => {
     if (isExpanded) {
@@ -153,12 +197,16 @@ export function FloatingGlassDock({
   }, [isExpanded]);
 
   const toggleExpanded = useCallback(() => {
-    const next = !isExpanded;
+    const next = !pinnedExpanded;
+    clearHoverTimer();
+    if (!next) {
+      setHoverExpanded(false);
+    }
     if (controlledExpanded === undefined) {
       setUncontrolledExpanded(next);
     }
     onExpandedChange?.(next);
-  }, [controlledExpanded, isExpanded, onExpandedChange]);
+  }, [clearHoverTimer, controlledExpanded, onExpandedChange, pinnedExpanded]);
 
   useEffect(() => {
     if (!enableKeyboardShortcut) {
@@ -193,7 +241,12 @@ export function FloatingGlassDock({
     .join(' ');
 
   return (
-    <aside className={dockClasses} aria-label={navAriaLabel}>
+    <aside
+      className={dockClasses}
+      aria-label={navAriaLabel}
+      onPointerEnter={handleDockPointerEnter}
+      onPointerLeave={handleDockPointerLeave}
+    >
       <div className="fmkal-dock__section fmkal-dock__main">
         {brandSlot !== undefined && <div>{brandSlot}</div>}
 
