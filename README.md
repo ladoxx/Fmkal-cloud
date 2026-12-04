@@ -1,23 +1,24 @@
-# FMKAL Cloud & FMKAL Cinema
+# FMKAL Cloud
 
-**FMKAL Cloud**, Ubuntu ev sunucuları ve kendi donanımınız (self-hosted) için sıfırdan tasarlanmış; güvenlik, gizlilik, çoklu ortam ve üretkenlik odaklı kişisel bulut ve medya platformudur.
+**FMKAL Cloud**, Ubuntu ev sunucuları ve kendi donanımınız (self-hosted) için sıfırdan tasarlanmış; güvenlik, gizlilik, çoklu ortam ve üretkenlik odaklı kişisel bulut platformudur.
 
 ---
 
-## 1. FMKAL Cloud & FMKAL Cinema Özeti
+## 1. FMKAL Cloud Özeti
 
-15 faz boyunca uçtan uca sıkı TypeScript (`apps/api`, `apps/web`, `apps/mobile`, `packages/shared`) mimarisiyle geliştirilen temel özellikler:
+Uçtan uca sıkı TypeScript (`apps/api`, `apps/web`, `apps/mobile`, `packages/shared`) mimarisiyle geliştirilen temel özellikler:
 
 - **Glassy Dashboard & Tema Motoru:** CSS değişkenleriyle yönetilen Koyu Glassy ve Açık Glassy temaları, canlı depolama/kota göstergeleri, son dosyalar ve hızlı kısayollar.
-- **Harici SSD & Mount Guard Koruması:** Kullanıcı dosyaları (`FMKAL/users/<user>`) ve medya arşivleri uygulama/veritabanından ayrı olarak harici SSD/Storage Pool üzerinde saklanır. Her yazma öncesi `.fmkal-mount` işaretçisi doğrulanır; harici disk bağlı değilse ana sistem SSD'sine **asla** yazılmaz.
-- **Süper Admin Hiyerarşisi & Değişiklik Onay Şifresi:** Tek giriş ekranı üzerinden çalışır. İlk kurulumla oluşan kalıcı Süper Admin silinemez veya yetkisi düşürülemez; diğer yöneticilerin yapacağı tüm kritik sistem değişiklikleri Argon2 hashli **Değişiklik Onay Şifresi** doğrulaması gerektirir. SMTP ayarları yalnızca Süper Admin tarafından yönetilir.
-- **`fmkal.com` 5 Katmanlı İzole Demo Sandbox:** `DEMO` rolü ile 2 GB kota sınırı, `noexec,nosuid,nodev` korumalı izole volume (`tmpfs`), Magic Bytes doğrulaması, görsel re-encode (EXIF/payload temizliği), opsiyonel ClamAV taraması ve **her 1 saatte otomatik sıfırlama**.
-- **FMKAL Cinema (Bağımsız Medya Modülü):** Kişisel Video Center'dan ayrı olarak film/dizi arşivi, akış oynatma, altyazı desteği ve yalnızca yasal kaynaklara yönelik İndirme Merkezi.
+- **Esnek Depolama Havuzları (Harici SSD & PC Klasörü + Mount Guard):** Kullanıcı dosyaları (`FMKAL/users/<user>`) harici SSD/disk üzerinde veya doğrudan sunucu PC'nizdeki bir klasörde (ör. `/home/mert/fmkal-cloud`) saklanabilir. Harici disklerde her yazma öncesi `.fmkal-mount` işaretçisi doğrulanır; disk bağlı değilse ana sistem SSD'sine **asla** yazılmaz. Disk yönetimi Süper Admin ayarlarından canlı olarak yönetilebilir.
+- **Süper Admin Hiyerarşisi & Değişiklik Onay Şifresi:** Tek giriş ekranı üzerinden çalışır. İlk kurulumla oluşan kalıcı Süper Admin silinemez veya yetkisi düşürülemez; diğer yöneticilerin yapacağı tüm kritik sistem değişiklikleri Argon2 hashli **Değişiklik Onay Şifresi** doğrulaması gerektirir.
+- **Kimlik Doğrulama, Şifremi Unuttum & Özelleştirilebilir SMTP HTML Şablonları:** Beni Hatırla, 2FA (TOTP), tek kullanımlık e-posta tabanlı **Şifremi Unuttum / Parola Sıfırlama** akışı ve yalnızca Süper Admin tarafından yönetilen **SMTP HTML Şablon Editörü** (Şifremi Unuttum, Giriş Bildirimi, 2FA Bildirimi ve Hatırlatma e-postalarını canlı önizleme ile siteden düzenleme).
+- **5 Katmanlı İzole Demo Sandbox:** `DEMO` rolü ile 2 GB kota sınırı, `noexec,nosuid,nodev` korumalı izole volume (`tmpfs`), Magic Bytes doğrulaması, görsel re-encode (EXIF/payload temizliği), ClamAV taraması ve **her 1 saatte otomatik sıfırlama**.
+- **Medya & Dosya Merkezi:** Kişisel Dosyalar, Fotoğraflar, Video Merkezi, Müzik ve E-Kitaplar modülleri ile tek panelden medya oynatma ve arşiv yönetimi.
 - **Private Vault & Password Vault:** Kullanıcıya özel ekstra PIN/parola ile türetilen anahtar üzerinden **AES-256-GCM** şifreli dosya kasası (`FMKAL/.vault`) ve yüksek güvenlikli parola kasası.
-- **Sahiplik Bazlı Paylaşım (ACL) & Üretkenlik:** Paylaşılan klasörler sahibinin dizininde kalır; yalnızca Kişilerim, Grup üyeleri veya tam `@kullaniciadi`/e-posta eşleşmesi ile `READ/WRITE/EDIT/DELETE` yetkisi verilir. Notlar, Takvim, Görevler, Yer İmleri, Pano, Sohbet ve opsiyonel OnlyOffice entegrasyonu içerir.
+- **Sahiplik Bazlı Paylaşım (ACL) & Üretkenlik:** Paylaşılan klasörler sahibinin dizininde kalır; yalnızca Kişilerim, Grup üyeleri veya tam `@kullaniciadi`/e-posta eşleşmesi ile `READ/WRITE/EDIT/DELETE` yetkisi verilir. Notlar, Takvim, Görevler, Yer İmleri, Pano, Sohbet ve OnlyOffice entegrasyonu içerir.
 - **3 Dil Desteği (i18n):** Tüm arayüz ve bildirimler yerleşik olarak **Türkçe (`tr`)**, **İngilizce (`en`)** ve **Korece (`ko`)** dil paketleriyle çalışır.
 - **React Native Mobil Uygulama (`apps/mobile`):** Expo tabanlı iOS/Android istemcisi ile bulut dosyalarına, medyaya ve kasaya mobil erişim.
-- **Donanım Bağımsız & Non-Root Docker Mimarisi:** Tüm uygulama konteynerleri `non-root` (`1001:1001`) çalışır. Standart CPU varsayılandır; NVIDIA GPU (NVENC) opsiyoneldir.
+- **Donanım Bağımsız & Non-Root Docker Mimarisi:** Tüm uygulama konteynerleri `non-root` (`1001:1001`) çalışır ve Coolify / Docker Compose ile tek tıkla kurulabilir. Standart CPU varsayılandır; NVIDIA GPU (NVENC) opsiyoneldir.
 
 ---
 
@@ -183,5 +184,3 @@ npx expo start
 ```
 
 Açılan QR kodu telefonunuzdaki **Expo Go** uygulamasıyla tarayarak veya `a` (Android Emülatör) / `i` (iOS Simülatör) kısayollarıyla mobil istemciyi başlatabilirsiniz.
-
-# Fmkal-cloud
