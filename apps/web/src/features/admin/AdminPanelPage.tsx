@@ -72,7 +72,11 @@ import {
   updateSmtpConfig,
 } from './adminApi';
 
-type AdminTab = 'users' | 'groups' | 'storage' | 'audit' | 'demo' | 'system';
+export type AdminTab = 'users' | 'groups' | 'storage' | 'audit' | 'demo' | 'system';
+
+export interface AdminPanelPageProps {
+  readonly initialTab?: AdminTab;
+}
 
 const BYTES_PER_GB = 1024 * 1024 * 1024;
 
@@ -93,14 +97,17 @@ function formatBytes(sizeBytes: string | number | null): string {
   return `${scaled >= 100 || exponent === 0 ? scaled.toFixed(0) : scaled.toFixed(1)} ${units[exponent]}`;
 }
 
-export function AdminPanelPage() {
+export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {}) {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
 
   const isSuperAdmin = user?.role === UserRole.SUPER_ADMIN;
   const isAdmin = isSuperAdmin || user?.role === UserRole.ADMIN;
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('users');
+  const [activeTab, setActiveTab] = useState<AdminTab>(initialTab);
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
   const [loading, setLoading] = useState<boolean>(true);
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import {
   Activity,
   Cpu,
+  HardDrive,
   Languages,
   LogOut,
   Moon,
@@ -33,6 +34,7 @@ export type ControlHubTab =
   | 'settings'
   | 'security'
   | 'activity'
+  | 'storage'
   | 'admin'
   | 'system';
 
@@ -85,6 +87,11 @@ export function ControlHubPage({
     { id: 'activity', label: t('activity.title'), icon: <Activity size={15} /> },
     ...(isAdmin
       ? [
+          {
+            id: 'storage' as const,
+            label: t('admin.storageTab'),
+            icon: <HardDrive size={15} />,
+          },
           { id: 'admin' as const, label: t('nav.admin'), icon: <Shield size={15} /> },
           { id: 'system' as const, label: t('system.title'), icon: <Cpu size={15} /> },
         ]
@@ -92,7 +99,8 @@ export function ControlHubPage({
   ];
 
   const resolvedTab: ControlHubTab =
-    !isAdmin && (activeTab === 'admin' || activeTab === 'system')
+    !isAdmin &&
+    (activeTab === 'admin' || activeTab === 'system' || activeTab === 'storage')
       ? 'settings'
       : activeTab;
 
@@ -119,8 +127,10 @@ export function ControlHubPage({
         <SecurityCenterPage />
       ) : resolvedTab === 'activity' ? (
         <ActivityCenterPage />
+      ) : resolvedTab === 'storage' && isAdmin ? (
+        <AdminPanelPage initialTab="storage" />
       ) : resolvedTab === 'admin' && isAdmin ? (
-        <AdminPanelPage />
+        <AdminPanelPage initialTab="users" />
       ) : resolvedTab === 'system' && isAdmin ? (
         <SystemMonitorPage />
       ) : (
@@ -215,6 +225,41 @@ export function ControlHubPage({
               </div>
             </div>
           </AmbientGlowCard>
+
+          {isAdmin && (
+            <AmbientGlowCard glow="emerald" padding="lg" className="md:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-start gap-3">
+                  <HardDrive
+                    size={20}
+                    className="mt-0.5 text-[var(--fmkal-accent-emerald)] shrink-0"
+                  />
+                  <div>
+                    <h3 className="text-sm font-semibold text-[var(--fmkal-text-primary)]">
+                      {t('admin.storageTab')} — Harici SSD &amp; Yerel PC Klasörü
+                    </h3>
+                    <p className="text-xs text-[var(--fmkal-text-secondary)] mt-1">
+                      Harici SSD veya sunucu üzerindeki yerel klasörleri (ör.{' '}
+                      <code>/home/mert/fmkal-cloud</code>) depolama havuzu olarak
+                      ekleyin, varsayılan diski değiştirin ve bağlanma durumunu
+                      yönetin.
+                    </p>
+                  </div>
+                </div>
+                <GlassButton
+                  variant="primary"
+                  size="sm"
+                  leftIcon={<HardDrive size={14} />}
+                  onClick={() => {
+                    setActiveTab('storage');
+                    onTabChange?.('storage');
+                  }}
+                >
+                  {t('admin.storageTab')}
+                </GlassButton>
+              </div>
+            </AmbientGlowCard>
+          )}
         </div>
       )}
     </div>
