@@ -31,6 +31,7 @@
     "ioredis": "^5.4.2",
     "nodemailer": "^6.10.0",
     "pdf-lib": "^1.17.1",
+    "prisma": "^6.2.1",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1",
     "sharp": "^0.33.5",
@@ -46,7 +47,6 @@
     "@types/node": "^22.10.2",
     "@types/nodemailer": "^6.4.17",
     "@types/yauzl": "^3.4.0",
-    "prisma": "^6.2.1",
     "typescript": "^5.6.3"
   }
 }

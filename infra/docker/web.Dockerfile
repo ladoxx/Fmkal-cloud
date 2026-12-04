@@ -9,7 +9,9 @@ WORKDIR /app
 
 COPY package.json package-lock.json* tsconfig.base.json ./
 COPY packages/shared/package.json ./packages/shared/
+COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
+COPY apps/mobile/package.json ./apps/mobile/
 
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 
@@ -32,9 +34,9 @@ COPY --from=builder --chown=fmkal:fmkal /app/apps/web/dist /usr/share/nginx/html
 
 USER fmkal
 
-EXPOSE 80
+EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD wget -qO- http://127.0.0.1:80/healthz >/dev/null 2>&1 || exit 1
+    CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1 || exit 1
 
 CMD ["nginx", "-g", "daemon off;"]

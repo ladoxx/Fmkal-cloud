@@ -64,6 +64,11 @@ mkdir -p "$STORAGE_PATH"
 if [ ! -f "${STORAGE_PATH}/.fmkal-mount" ]; then
   touch "${STORAGE_PATH}/.fmkal-mount"
 fi
+if [ "$(id -u)" -eq 0 ]; then
+  chown -R 1001:1001 "$STORAGE_PATH"
+elif command -v sudo >/dev/null 2>&1; then
+  sudo chown -R 1001:1001 "$STORAGE_PATH" || true
+fi
 echo "    Depolama hazır: ${STORAGE_PATH}"
 
 echo "==> [4/4] Tüm FMKAL servisleri (PostgreSQL, Redis, ClamAV, OnlyOffice, API, Web, Nginx) başlatılıyor..."
