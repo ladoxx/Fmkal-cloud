@@ -1,0 +1,15 @@
+# Yerel geliştirme/test için yalnızca 127.0.0.1 üzerinde altyapı ve yardımcı servis portlarını açar.
+# Kullanım: docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis clamav onlyoffice
+services:
+  postgres:
+    ports:
+      - "127.0.0.1:5432:5432"
+  redis:
+    ports:
+      - "127.0.0.1:6379:6379"
+  clamav:
+    ports:
+      - "127.0.0.1:3310:3310"
+  onlyoffice:
+    ports:
+      - "127.0.0.1:8082:80"

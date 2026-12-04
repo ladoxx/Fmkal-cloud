@@ -1,0 +1,1273 @@
+export enum UserRole {
+  SUPER_ADMIN = 'SUPER_ADMIN',
+  ADMIN = 'ADMIN',
+  USER = 'USER',
+  DEMO = 'DEMO',
+}
+
+export enum AclPermission {
+  READ = 'READ',
+  WRITE = 'WRITE',
+  EDIT = 'EDIT',
+  DELETE = 'DELETE',
+}
+
+export enum ShareDiscoveryPolicy {
+  CONTACTS_ONLY = 'CONTACTS_ONLY',
+  EXACT_MATCH = 'EXACT_MATCH',
+  NOBODY = 'NOBODY',
+}
+
+export enum StoragePoolType {
+  DEFAULT = 'DEFAULT',
+  EXTERNAL_SSD = 'EXTERNAL_SSD',
+  MEDIA_HDD = 'MEDIA_HDD',
+  BACKUP = 'BACKUP',
+  DEMO_SANDBOX = 'DEMO_SANDBOX',
+}
+
+export enum SupportedLocale {
+  TR = 'tr',
+  EN = 'en',
+  KO = 'ko',
+}
+
+export type ThemeId = 'dark-glass' | 'light-glass' | (string & {});
+
+export enum GlowVariant {
+  CYAN = 'cyan',
+  AMBER = 'amber',
+  PURPLE = 'purple',
+  CRIMSON = 'crimson',
+  EMERALD = 'emerald',
+  TEAL = 'teal',
+  MAGENTA = 'magenta',
+  BLUE = 'blue',
+}
+
+export enum CloudModuleKey {
+  DASHBOARD = 'dashboard',
+  FILES = 'files',
+  PHOTOS = 'photos',
+  VIDEO_CENTER = 'video-center',
+  MUSIC = 'music',
+  EBOOKS = 'ebooks',
+  DOCUMENTS = 'documents',
+  NOTES = 'notes',
+  CALENDAR = 'calendar',
+  TASKS = 'tasks',
+  BOOKMARKS = 'bookmarks',
+  CLIPBOARD = 'clipboard',
+  CHAT = 'chat',
+  SHARING = 'sharing',
+  VAULT = 'vault',
+  PASSWORD_VAULT = 'password-vault',
+  SECURITY = 'security',
+  ADMIN = 'admin',
+  SETTINGS = 'settings',
+}
+
+export interface ApiResponse<T> {
+  success: boolean;
+  data?: T;
+  error?: {
+    code: string;
+    messageKey: string;
+    details?: Record<string, unknown>;
+  };
+  timestamp: string;
+}
+
+export interface SystemHealthStatus {
+  status: 'ok' | 'degraded' | 'maintenance';
+  service: string;
+  version: string;
+  initialized: boolean;
+  database: 'connected' | 'disconnected';
+  redis: 'connected' | 'disconnected';
+  uptimeSeconds: number;
+}
+
+export interface AuthUserProfile {
+  id: string;
+  username: string;
+  email: string;
+  displayName: string;
+  avatarPath: string | null;
+  role: UserRole;
+  quotaBytes: string | null;
+  usedBytes: string;
+  totpEnabled: boolean;
+  locale: string;
+  themeId: string;
+  discoveryPolicy: ShareDiscoveryPolicy;
+  enabledModules: string[];
+  lastLoginAt: string | null;
+}
+
+export interface SetupStatusResponse {
+  initialized: boolean;
+  siteName: string;
+}
+
+export interface SetupVerifyTokenRequest {
+  setupToken: string;
+}
+
+export interface SetupCompleteRequest {
+  setupToken: string;
+  username: string;
+  email: string;
+  displayName: string;
+  password: string;
+  masterApprovalPin: string;
+  storagePoolName: string;
+  storageMountPath: string;
+}
+
+export interface LoginRequest {
+  identifier: string;
+  password: string;
+}
+
+export interface LoginResponse {
+  requires2fa: boolean;
+  challengeToken?: string;
+  accessToken?: string;
+  user?: AuthUserProfile;
+}
+
+export interface Verify2faRequest {
+  challengeToken: string;
+  code: string;
+}
+
+export interface SessionInfo {
+  id: string;
+  deviceName: string;
+  ipAddress: string;
+  userAgent: string;
+  createdAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
+}
+
+export interface SecurityAuditItem {
+  id: string;
+  action: string;
+  ipAddress: string | null;
+  userAgent: string | null;
+  approvedByMasterPin: boolean;
+  createdAt: string;
+}
+
+export interface TotpSetupResponse {
+  secret: string;
+  otpauthUrl: string;
+}
+
+export interface ChangePasswordRequest {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export interface StoragePoolInfo {
+  id: string;
+  name: string;
+  slug: string;
+  type: StoragePoolType;
+  mountPath: string;
+  isDefault: boolean;
+  isReadOnly: boolean;
+  isActive: boolean;
+  mounted: boolean;
+  totalBytes: string | null;
+  freeBytes: string | null;
+  assignedModules: string[];
+}
+
+export interface FolderItemDto {
+  id: string;
+  parentId: string | null;
+  name: string;
+  relativePath: string;
+  colorHex: string | null;
+  icon: string | null;
+  isFavorite: boolean;
+  isTrashed: boolean;
+  trashedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FileItemDto {
+  id: string;
+  folderId: string | null;
+  name: string;
+  relativePath: string;
+  mimeType: string;
+  sizeBytes: string;
+  sha256Hash: string | null;
+  tags: string[];
+  isFavorite: boolean;
+  isTrashed: boolean;
+  trashedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FileVersionDto {
+  id: string;
+  fileId: string;
+  versionNumber: number;
+  sizeBytes: string;
+  sha256Hash: string | null;
+  createdAt: string;
+}
+
+export interface DirectoryBreadcrumb {
+  id: string;
+  name: string;
+}
+
+export interface DirectoryListingResponse {
+  currentFolder: FolderItemDto | null;
+  breadcrumbs: DirectoryBreadcrumb[];
+  folders: FolderItemDto[];
+  files: FileItemDto[];
+}
+
+export interface TrashListingResponse {
+  folders: FolderItemDto[];
+  files: FileItemDto[];
+}
+
+export interface CreateFolderRequest {
+  parentId?: string | null;
+  name: string;
+  colorHex?: string | null;
+  icon?: string | null;
+}
+
+export interface UpdateFolderRequest {
+  name?: string;
+  parentId?: string | null;
+  colorHex?: string | null;
+  icon?: string | null;
+  isFavorite?: boolean;
+}
+
+export interface UpdateFileRequest {
+  name?: string;
+  folderId?: string | null;
+  tags?: string[];
+  isFavorite?: boolean;
+}
+
+export interface ZipCreateRequest {
+  folderIds?: string[];
+  fileIds?: string[];
+  archiveName?: string;
+  targetFolderId?: string | null;
+}
+
+export type DashboardWidgetId =
+  | 'storage-overview'
+  | 'storage-by-type'
+  | 'largest-folders'
+  | 'monthly-growth'
+  | 'recent-files'
+  | 'favorites'
+  | 'activity-feed'
+  | 'backup-status'
+  | 'quick-modules';
+
+export type DashboardWidgetSize = 'sm' | 'md' | 'lg';
+
+export interface DashboardWidgetConfig {
+  id: DashboardWidgetId;
+  visible: boolean;
+  size: DashboardWidgetSize;
+  order: number;
+}
+
+export type StorageFileCategory =
+  | 'photos'
+  | 'videos'
+  | 'music'
+  | 'documents'
+  | 'archives'
+  | 'other';
+
+export interface StorageByTypeEntry {
+  category: StorageFileCategory;
+  bytes: string;
+  count: number;
+}
+
+export interface LargestFolderEntry {
+  id: string;
+  name: string;
+  relativePath: string;
+  colorHex: string | null;
+  bytes: string;
+  fileCount: number;
+}
+
+export interface MonthlyGrowthEntry {
+  month: string;
+  bytesAdded: string;
+  filesAdded: number;
+}
+
+export interface UserStorageBreakdown {
+  userId: string;
+  username: string;
+  displayName: string;
+  usedBytes: string;
+  quotaBytes: string | null;
+}
+
+export interface StorageAnalyticsResponse {
+  usedBytes: string;
+  quotaBytes: string | null;
+  totalFiles: number;
+  totalFolders: number;
+  byType: StorageByTypeEntry[];
+  largestFolders: LargestFolderEntry[];
+  monthlyGrowth: MonthlyGrowthEntry[];
+  byUser?: UserStorageBreakdown[];
+}
+
+export interface DashboardSummaryResponse {
+  analytics: StorageAnalyticsResponse;
+  recentFiles: FileItemDto[];
+  favoriteFolders: FolderItemDto[];
+  favoriteFiles: FileItemDto[];
+  recentActivities: SecurityAuditItem[];
+  layout: DashboardWidgetConfig[];
+}
+
+export interface GlobalSearchResult {
+  query: string;
+  folders: FolderItemDto[];
+  files: FileItemDto[];
+  totalCount: number;
+}
+
+export interface NotificationItemDto {
+  id: string;
+  type: 'security' | 'storage' | 'activity' | 'system';
+  titleKey: string;
+  action: string;
+  details?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export type ContactStatusType = 'PENDING' | 'ACCEPTED' | 'BLOCKED';
+
+export interface ContactItemDto {
+  id: string;
+  contactUserId: string;
+  username: string;
+  displayName: string;
+  status: ContactStatusType;
+  direction: 'outgoing' | 'incoming';
+  createdAt: string;
+}
+
+export interface ShareAclItemDto {
+  id: string;
+  ownerId: string;
+  ownerUsername: string;
+  ownerDisplayName: string;
+  folderId: string | null;
+  fileId: string | null;
+  resourceName: string;
+  resourceType: 'folder' | 'file';
+  targetUserId: string | null;
+  targetUsername: string | null;
+  targetDisplayName: string | null;
+  targetGroupId: string | null;
+  targetGroupName: string | null;
+  permissions: AclPermission[];
+  createdAt: string;
+}
+
+export interface PublicLinkDto {
+  id: string;
+  token: string;
+  folderId: string | null;
+  fileId: string | null;
+  resourceName: string;
+  resourceType: 'folder' | 'file';
+  hasPassword: boolean;
+  expiresAt: string | null;
+  allowDownload: boolean;
+  isFileDrop: boolean;
+  isActive: boolean;
+  accessCount: number;
+  createdAt: string;
+}
+
+export interface PublicLinkInfoResponse {
+  token: string;
+  resourceName: string;
+  resourceType: 'folder' | 'file';
+  requiresPassword: boolean;
+  allowDownload: boolean;
+  isFileDrop: boolean;
+  expiresAt: string | null;
+  ownerDisplayName: string;
+}
+
+export interface FileCommentDto {
+  id: string;
+  authorId: string;
+  authorUsername: string;
+  authorDisplayName: string;
+  fileId: string | null;
+  folderId: string | null;
+  content: string;
+  createdAt: string;
+}
+
+export interface CreateShareAclRequest {
+  folderId?: string;
+  fileId?: string;
+  targetIdentifier?: string;
+  targetGroupId?: string;
+  permissions: AclPermission[];
+}
+
+export interface UpdateShareAclRequest {
+  permissions: AclPermission[];
+}
+
+export interface CreatePublicLinkRequest {
+  folderId?: string;
+  fileId?: string;
+  password?: string;
+  expiresAt?: string;
+  allowDownload?: boolean;
+  isFileDrop?: boolean;
+}
+
+export interface AddContactRequest {
+  identifier: string;
+}
+
+export interface CreateCommentRequest {
+  fileId?: string;
+  folderId?: string;
+  content: string;
+}
+
+export interface AdminUserItemDto {
+  id: string;
+  username: string;
+  email: string;
+  displayName: string;
+  role: UserRole;
+  isActive: boolean;
+  quotaBytes: string | null;
+  usedBytes: string;
+  totpEnabled: boolean;
+  enabledModules: string[];
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminCreateUserRequest {
+  username: string;
+  email: string;
+  displayName: string;
+  password: string;
+  role: UserRole;
+  quotaBytes: string | null;
+  enabledModules?: string[];
+}
+
+export interface AdminUpdateUserRequest {
+  displayName?: string;
+  role?: UserRole;
+  isActive?: boolean;
+  quotaBytes?: string | null;
+  enabledModules?: string[];
+}
+
+export interface AdminGroupMemberDto {
+  userId: string;
+  username: string;
+  displayName: string;
+  role: string;
+}
+
+export interface AdminGroupDto {
+  id: string;
+  name: string;
+  description: string | null;
+  members: AdminGroupMemberDto[];
+  createdAt: string;
+}
+
+export interface CreateGroupRequest {
+  name: string;
+  description?: string;
+}
+
+export interface AdminCreateStoragePoolRequest {
+  name: string;
+  slug: string;
+  type: StoragePoolType;
+  mountPath: string;
+  markerFile?: string;
+  isDefault?: boolean;
+  isReadOnly?: boolean;
+  assignedModules?: string[];
+}
+
+export interface AdminSystemSettingsDto {
+  siteName: string;
+  maintenanceMode: boolean;
+  demoResetIntervalMin: number;
+  demoLastResetAt: string | null;
+  hasMasterApprovalPin: boolean;
+}
+
+export interface UpdateSystemSettingsRequest {
+  siteName?: string;
+  maintenanceMode?: boolean;
+  demoResetIntervalMin?: number;
+}
+
+export interface UpdateMasterApprovalPinRequest {
+  currentPassword: string;
+  newMasterPin: string;
+}
+
+export interface SmtpConfigDto {
+  host: string;
+  port: number;
+  secure: boolean;
+  username: string;
+  hasPassword: boolean;
+  fromEmail: string;
+  fromName: string;
+  isEnabled: boolean;
+}
+
+export interface UpdateSmtpConfigRequest {
+  host: string;
+  port: number;
+  secure: boolean;
+  username: string;
+  password?: string;
+  fromEmail: string;
+  fromName: string;
+  isEnabled: boolean;
+}
+
+export interface AdminAuditLogItemDto {
+  id: string;
+  actorId: string | null;
+  actorUsername: string | null;
+  action: string;
+  targetType: string | null;
+  targetId: string | null;
+  ipAddress: string | null;
+  approvedByMasterPin: boolean;
+  createdAt: string;
+}
+
+export interface AdminSessionItemDto {
+  id: string;
+  userId: string;
+  username: string;
+  deviceName: string;
+  ipAddress: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+export interface DemoStatusDto {
+  enabled: boolean;
+  username: string | null;
+  quotaBytes: string;
+  usedBytes: string;
+  resetIntervalMin: number;
+  lastResetAt: string | null;
+  nextResetAt: string | null;
+}
+
+export interface ProvisionDemoRequest {
+  username?: string;
+  password: string;
+}
+
+export interface PhotoExifDto {
+  width: number | null;
+  height: number | null;
+  takenAt: string | null;
+  cameraMake: string | null;
+  cameraModel: string | null;
+  lens: string | null;
+  iso: number | null;
+  aperture: string | null;
+  shutterSpeed: string | null;
+  latitude: number | null;
+  longitude: number | null;
+}
+
+export interface PhotoItemDto {
+  fileId: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: string;
+  isFavorite: boolean;
+  createdAt: string;
+  takenAt: string | null;
+  exif: PhotoExifDto | null;
+  hasThumbnail: boolean;
+}
+
+export interface PhotoAlbumDto {
+  id: string;
+  name: string;
+  description: string | null;
+  coverFileId: string | null;
+  photoCount: number;
+  isShared: boolean;
+  shareToken: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PhotoMapPointDto {
+  fileId: string;
+  name: string;
+  takenAt: string | null;
+  latitude: number;
+  longitude: number;
+}
+
+export interface MediaQueueStatsDto {
+  waiting: number;
+  active: number;
+  completed: number;
+  failed: number;
+  redisAvailable: boolean;
+}
+
+export interface CreatePhotoAlbumRequest {
+  name: string;
+  description?: string;
+}
+
+export interface UpdatePhotoAlbumRequest {
+  name?: string;
+  description?: string;
+  coverFileId?: string | null;
+}
+
+export interface AlbumItemsRequest {
+  fileIds: string[];
+}
+
+export interface VideoSubtitleTrackDto {
+  fileId: string;
+  name: string;
+  lang: string;
+  format: 'srt' | 'vtt';
+}
+
+export interface VideoItemDto {
+  fileId: string;
+  folderId: string | null;
+  folderName: string | null;
+  name: string;
+  mimeType: string;
+  sizeBytes: string;
+  durationSec: number | null;
+  width: number | null;
+  height: number | null;
+  videoCodec: string | null;
+  hasPoster: boolean;
+  hlsReady: boolean;
+  progressSec: number;
+  completed: boolean;
+  lastWatchedAt: string | null;
+  subtitles: VideoSubtitleTrackDto[];
+  createdAt: string;
+}
+
+export interface VideoFolderOptionDto {
+  id: string | null;
+  name: string;
+  count: number;
+}
+
+export interface VideoWatchProgressRequest {
+  positionSec: number;
+  durationSec: number;
+  completed?: boolean;
+}
+
+export interface VideoStreamTokenResponse {
+  streamUrl: string;
+  expiresInSec: number;
+}
+
+export interface MusicTrackDto {
+  fileId: string;
+  name: string;
+  title: string;
+  artist: string | null;
+  album: string | null;
+  genre: string | null;
+  trackNumber: number | null;
+  year: number | null;
+  durationSec: number | null;
+  mimeType: string;
+  sizeBytes: string;
+  hasCover: boolean;
+  isFavorite: boolean;
+  createdAt: string;
+}
+
+export interface MusicPlaylistDto {
+  id: string;
+  name: string;
+  description: string | null;
+  trackCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateMusicPlaylistRequest {
+  name: string;
+  description?: string;
+}
+
+export interface UpdateMusicPlaylistRequest {
+  name?: string;
+  description?: string;
+}
+
+export interface MusicStreamTokenResponse {
+  streamUrl: string;
+  expiresInSec: number;
+}
+
+export type EbookFormat = 'epub' | 'pdf';
+
+export type EbookCategory = 'ebook' | 'manga' | 'webtoon' | 'comic' | 'article';
+
+export interface EbookItemDto {
+  fileId: string;
+  name: string;
+  format: EbookFormat;
+  category: EbookCategory;
+  language: string | null;
+  sizeBytes: string;
+  currentPage: number;
+  totalPages: number;
+  cfiLocation: string | null;
+  percentComplete: number;
+  lastReadAt: string | null;
+  createdAt: string;
+}
+
+export interface EbookProgressRequest {
+  currentPage: number;
+  totalPages: number;
+  cfiLocation?: string | null;
+  percentComplete?: number;
+}
+
+export interface UpdateEbookCategoryRequest {
+  category: EbookCategory;
+  language?: string | null;
+}
+
+export interface OpenLibraryBookDto {
+  gutenbergId: number;
+  title: string;
+  authors: string[];
+  languages: string[];
+  subjects: string[];
+  coverUrl: string | null;
+  epubUrl: string | null;
+  downloadCount: number;
+  suggestedCategory: EbookCategory;
+}
+
+export interface OpenLibrarySearchResponse {
+  count: number;
+  items: OpenLibraryBookDto[];
+}
+
+export interface ImportOpenLibraryBookRequest {
+  gutenbergId: number;
+  title: string;
+  epubUrl: string;
+  category: EbookCategory;
+  language?: string | null;
+}
+
+export interface DocumentItemDto {
+  fileId: string;
+  folderId: string | null;
+  name: string;
+  mimeType: string;
+  extension: string;
+  sizeBytes: string;
+  tags: string[];
+  isFavorite: boolean;
+  canSignPdf: boolean;
+  canOpenOffice: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PdfSignRequest {
+  signatureDataUrl: string;
+  pageNumber: number;
+  xPercent: number;
+  yPercent: number;
+  widthPercent: number;
+  signerName?: string;
+}
+
+export interface OfficeEditorConfigResponse {
+  enabled: boolean;
+  documentServerUrl: string | null;
+  fileId: string;
+  fileName: string;
+  fileType: string;
+  documentKey: string;
+  documentUrl: string;
+  callbackUrl: string;
+  token: string | null;
+}
+
+export type SmartRuleMatchField = 'name' | 'extension' | 'mimeType';
+export type SmartRuleMatchOperator = 'contains' | 'startsWith' | 'endsWith' | 'equals';
+
+export interface SmartFolderRuleDto {
+  id: string;
+  name: string;
+  isActive: boolean;
+  matchField: SmartRuleMatchField;
+  matchOperator: SmartRuleMatchOperator;
+  matchValue: string;
+  addTags: string[];
+  targetFolderId: string | null;
+  targetFolderName: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSmartFolderRuleRequest {
+  name: string;
+  matchField: SmartRuleMatchField;
+  matchOperator: SmartRuleMatchOperator;
+  matchValue: string;
+  addTags?: string[];
+  targetFolderId?: string | null;
+  isActive?: boolean;
+}
+
+export interface UpdateSmartFolderRuleRequest {
+  name?: string;
+  matchField?: SmartRuleMatchField;
+  matchOperator?: SmartRuleMatchOperator;
+  matchValue?: string;
+  addTags?: string[];
+  targetFolderId?: string | null;
+  isActive?: boolean;
+}
+
+export interface RunSmartRulesResponse {
+  matchedFiles: number;
+  taggedFiles: number;
+  movedFiles: number;
+}
+
+export interface NoteItemDto {
+  id: string;
+  title: string;
+  content: string;
+  folderName: string | null;
+  tags: string[];
+  isPinned: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateNoteRequest {
+  title: string;
+  content?: string;
+  folderName?: string | null;
+  tags?: string[];
+  isPinned?: boolean;
+}
+
+export interface UpdateNoteRequest {
+  title?: string;
+  content?: string;
+  folderName?: string | null;
+  tags?: string[];
+  isPinned?: boolean;
+}
+
+export type CalendarRecurrence = 'NONE' | 'DAILY' | 'WEEKLY' | 'MONTHLY';
+
+export interface CalendarEventDto {
+  id: string;
+  title: string;
+  description: string | null;
+  startAt: string;
+  endAt: string;
+  allDay: boolean;
+  colorToken: string;
+  recurrence: CalendarRecurrence;
+  reminderMin: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateCalendarEventRequest {
+  title: string;
+  description?: string | null;
+  startAt: string;
+  endAt: string;
+  allDay?: boolean;
+  colorToken?: string;
+  recurrence?: CalendarRecurrence;
+  reminderMin?: number | null;
+}
+
+export interface UpdateCalendarEventRequest {
+  title?: string;
+  description?: string | null;
+  startAt?: string;
+  endAt?: string;
+  allDay?: boolean;
+  colorToken?: string;
+  recurrence?: CalendarRecurrence;
+  reminderMin?: number | null;
+}
+
+export type TaskStatus = 'TODO' | 'IN_PROGRESS' | 'DONE';
+export type TaskPriority = 'LOW' | 'MEDIUM' | 'HIGH';
+
+export interface TaskItemDto {
+  id: string;
+  title: string;
+  description: string | null;
+  status: TaskStatus;
+  priority: TaskPriority;
+  dueAt: string | null;
+  position: number;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateTaskRequest {
+  title: string;
+  description?: string | null;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  dueAt?: string | null;
+  tags?: string[];
+}
+
+export interface UpdateTaskRequest {
+  title?: string;
+  description?: string | null;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  dueAt?: string | null;
+  position?: number;
+  tags?: string[];
+}
+
+export interface BookmarkItemDto {
+  id: string;
+  title: string;
+  url: string;
+  folderName: string | null;
+  tags: string[];
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateBookmarkRequest {
+  title: string;
+  url: string;
+  folderName?: string | null;
+  tags?: string[];
+  description?: string | null;
+}
+
+export interface UpdateBookmarkRequest {
+  title?: string;
+  url?: string;
+  folderName?: string | null;
+  tags?: string[];
+  description?: string | null;
+}
+
+export type ClipboardKind = 'TEXT' | 'LINK';
+
+export interface ClipboardDropDto {
+  id: string;
+  content: string;
+  kind: ClipboardKind;
+  deviceLabel: string | null;
+  isPinned: boolean;
+  createdAt: string;
+}
+
+export interface CreateClipboardDropRequest {
+  content: string;
+  kind?: ClipboardKind;
+  deviceLabel?: string | null;
+  isPinned?: boolean;
+}
+
+export interface ChatRoomMemberDto {
+  userId: string;
+  username: string;
+  displayName: string;
+}
+
+export interface ChatRoomDto {
+  id: string;
+  name: string | null;
+  isGroup: boolean;
+  members: ChatRoomMemberDto[];
+  lastMessagePreview: string | null;
+  lastMessageAt: string | null;
+  createdAt: string;
+}
+
+export interface ChatMessageDto {
+  id: string;
+  roomId: string;
+  senderId: string;
+  senderUsername: string;
+  senderDisplayName: string;
+  content: string;
+  attachedFileId: string | null;
+  attachedFileName: string | null;
+  createdAt: string;
+}
+
+export interface CreateChatRoomRequest {
+  name?: string;
+  isGroup?: boolean;
+  memberIdentifiers: string[];
+}
+
+export interface SendChatMessageRequest {
+  content: string;
+  attachedFileId?: string | null;
+}
+
+export interface VaultStatusResponse {
+  configured: boolean;
+}
+
+export interface VaultSetupRequest {
+  pin: string;
+}
+
+export interface VaultUnlockRequest {
+  pin: string;
+}
+
+export interface VaultUnlockResponse {
+  vaultToken: string;
+  expiresInSec: number;
+}
+
+export interface VaultFileItemDto {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: string;
+  createdAt: string;
+}
+
+export interface PasswordEntryDto {
+  id: string;
+  title: string;
+  url: string | null;
+  username: string;
+  password: string;
+  notes: string | null;
+  category: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreatePasswordEntryRequest {
+  title: string;
+  url?: string | null;
+  username: string;
+  password: string;
+  notes?: string | null;
+  category?: string;
+}
+
+export interface UpdatePasswordEntryRequest {
+  title?: string;
+  url?: string | null;
+  username?: string;
+  password?: string;
+  notes?: string | null;
+  category?: string;
+}
+
+export interface DuplicateGroupDto {
+  sha256Hash: string;
+  sizeBytes: string;
+  wastedBytes: string;
+  files: FileItemDto[];
+}
+
+export interface DuplicateScanResponse {
+  groups: DuplicateGroupDto[];
+  totalWastedBytes: string;
+  duplicateFileCount: number;
+}
+
+export interface LocalScanResponse {
+  scannedFolders: number;
+  indexedFiles: number;
+  skippedFiles: number;
+}
+
+export interface OcrSearchResultDto {
+  fileId: string;
+  fileName: string;
+  mimeType: string;
+  snippet: string;
+  indexedAt: string;
+}
+
+export interface OcrIndexStatusResponse {
+  indexedCount: number;
+  pendingCount: number;
+  tesseractAvailable: boolean;
+}
+
+export interface GpuMetricsDto {
+  available: boolean;
+  name: string | null;
+  vramTotalMb: number | null;
+  vramUsedMb: number | null;
+  utilizationPercent: number | null;
+}
+
+export interface SystemMetricsDto {
+  hostname: string;
+  platform: string;
+  uptimeSeconds: number;
+  cpuCores: number;
+  cpuLoadAvg: [number, number, number];
+  memoryTotalBytes: string;
+  memoryUsedBytes: string;
+  memoryUsagePercent: number;
+  gpu: GpuMetricsDto;
+  services: {
+    database: boolean;
+    redis: boolean;
+    clamav: boolean;
+    onlyoffice: boolean;
+  };
+  storagePools: StoragePoolInfo[];
+  timestamp: string;
+}
+
+export type BackupTriggerType = 'SCHEDULED' | 'MANUAL';
+export type BackupJobStatusType = 'RUNNING' | 'SUCCESS' | 'FAILED';
+
+export interface BackupJobLogDto {
+  id: string;
+  trigger: BackupTriggerType;
+  status: BackupJobStatusType;
+  targetPath: string;
+  dbDumpSizeBytes: string | null;
+  filesBackupBytes: string | null;
+  errorMessage: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface RetentionPolicyDto {
+  trashRetentionDays: number;
+  maxFileVersions: number;
+  backupEnabled: boolean;
+  backupIntervalHours: number;
+  backupTargetSubdir: string;
+  lastCleanupAt: string | null;
+  updatedAt: string;
+}
+
+export interface UpdateRetentionPolicyRequest {
+  trashRetentionDays?: number;
+  maxFileVersions?: number;
+  backupEnabled?: boolean;
+  backupIntervalHours?: number;
+  backupTargetSubdir?: string;
+}
+
+export interface CleanupRunResponse {
+  purgedTrashFiles: number;
+  purgedTrashFolders: number;
+  prunedVersions: number;
+  freedBytes: string;
+}
+
+export interface SendTestEmailRequest {
+  toEmail: string;
+}
+
+export const DEMO_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
+export const DEMO_RESET_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+
+export const DEMO_BLOCKED_EXTENSIONS = [
+  '.exe',
+  '.dll',
+  '.bat',
+  '.cmd',
+  '.sh',
+  '.bash',
+  '.ps1',
+  '.msi',
+  '.apk',
+  '.php',
+  '.phtml',
+  '.js',
+  '.mjs',
+  '.cjs',
+  '.ts',
+  '.html',
+  '.htm',
+  '.svg',
+  '.jsp',
+  '.asp',
+  '.aspx',
+  '.py',
+  '.rb',
+  '.pl',
+  '.jar',
+  '.com',
+  '.scr',
+  '.vbs',
+] as const;

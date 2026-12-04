@@ -1,0 +1,249 @@
+# ==============================================================================
+# FMKAL Cloud — Docker Compose (Tek Seferde Tam Kurulum)
+# ==============================================================================
+# Tek komutla tüm çekirdek + güvenlik + ofis servislerini (PostgreSQL, Redis,
+# ClamAV, OnlyOffice, API, Web, Nginx) otomatik olarak kurar ve başlatır:
+#   docker compose up -d --build
+# ==============================================================================
+
+name: fmkal-cloud
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. PostgreSQL 16 (Veritabanı)
+  # ----------------------------------------------------------------------------
+  postgres:
+    image: postgres:16-alpine
+    container_name: fmkal-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-fmkal}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD zorunludur}
+      POSTGRES_DB: ${POSTGRES_DB:-fmkal_cloud}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - fmkal_postgres_data:/var/lib/postgresql/data
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fmkal} -d ${POSTGRES_DB:-fmkal_cloud}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - fmkal-internal
+
+  # ----------------------------------------------------------------------------
+  # 2. Redis 7 (Önbellek, Kuyruk & Oturum — AOF Kalıcılık)
+  # ----------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: fmkal-redis
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --requirepass
+      - ${REDIS_PASSWORD:?REDIS_PASSWORD zorunludur}
+    volumes:
+      - fmkal_redis_data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - SETGID
+      - SETUID
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?REDIS_PASSWORD zorunludur}
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    networks:
+      - fmkal-internal
+
+  # ----------------------------------------------------------------------------
+  # 3. FMKAL API (NestJS — Non-Root, Harici SSD & İzole Demo Sandbox)
+  # ----------------------------------------------------------------------------
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/api.Dockerfile
+    container_name: fmkal-api
+    restart: unless-stopped
+    user: "1001:1001"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      clamav:
+        condition: service_started
+      onlyoffice:
+        condition: service_started
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: ${FMKAL_API_PORT:-4000}
+      CORS_ORIGIN: ${CORS_ORIGIN:-https://cloud.fmkal.com}
+      FMKAL_DOMAIN: ${FMKAL_DOMAIN:-cloud.fmkal.com}
+      FMKAL_DEFAULT_LOCALE: ${FMKAL_DEFAULT_LOCALE:-tr}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL zorunludur}
+      REDIS_URL: ${REDIS_URL:?REDIS_URL zorunludur}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?JWT_ACCESS_SECRET zorunludur}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?JWT_REFRESH_SECRET zorunludur}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-7d}
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET zorunludur}
+      APP_ENCRYPTION_KEY: ${APP_ENCRYPTION_KEY:?APP_ENCRYPTION_KEY zorunludur}
+      FMKAL_MAIN_STORAGE_DIR: /mnt/fmkal/main
+      FMKAL_DEMO_STORAGE_DIR: /mnt/fmkal/demo
+      FMKAL_MEDIA_GPU: ${FMKAL_MEDIA_GPU:-false}
+      CLAMAV_ENABLED: ${CLAMAV_ENABLED:-true}
+      CLAMAV_HOST: ${CLAMAV_HOST:-clamav}
+      CLAMAV_PORT: ${CLAMAV_PORT:-3310}
+      ONLYOFFICE_ENABLED: ${ONLYOFFICE_ENABLED:-true}
+      ONLYOFFICE_URL: ${ONLYOFFICE_URL:-http://onlyoffice:80}
+      ONLYOFFICE_API_BASE_URL: ${ONLYOFFICE_API_BASE_URL:-http://api:4000}
+      ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:?ONLYOFFICE_JWT_SECRET zorunludur}
+    volumes:
+      # Harici SSD / Storage Pool bind mount (Mount Guard ile korunur)
+      - type: bind
+        source: ${FMKAL_EXTERNAL_STORAGE_PATH:-./storage/main}
+        target: /mnt/fmkal/main
+      # Kalıcı ayrı disk bölümü kullanılmak istenirse tmpfs yerine noexec,nosuid,nodev
+      # ile host tarafında mount edilmiş ${FMKAL_DEMO_STORAGE_PATH} bağlanabilir.
+    tmpfs:
+      # Demo 5 Katmanlı Sandbox: 2 GB tavan, çalıştırma/SUID/aygıt engelli izole alan
+      - /mnt/fmkal/demo:rw,noexec,nosuid,nodev,size=2g,uid=1001,gid=1001
+    networks:
+      - fmkal-internal
+
+  # ----------------------------------------------------------------------------
+  # 4. FMKAL Web (Statik Nginx SPA — Non-Root, Read-Only FS)
+  # ----------------------------------------------------------------------------
+  web:
+    build:
+      context: .
+      dockerfile: infra/docker/web.Dockerfile
+    container_name: fmkal-web
+    restart: unless-stopped
+    user: "1001:1001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,uid=1001,gid=1001
+    networks:
+      - fmkal-internal
+
+  # ----------------------------------------------------------------------------
+  # 5. Reverse Proxy (Nginx 1.27 — Tek Giriş Noktası / Cloudflare Tunnel Hedefi)
+  # ----------------------------------------------------------------------------
+  proxy:
+    image: nginx:1.27-alpine
+    container_name: fmkal-proxy
+    restart: unless-stopped
+    user: "101:101"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    depends_on:
+      - api
+      - web
+      - onlyoffice
+    ports:
+      - "${FMKAL_HTTP_BIND:-127.0.0.1}:${FMKAL_HTTP_PORT:-8080}:80"
+    volumes:
+      - type: bind
+        source: ./infra/nginx/nginx.conf
+        target: /etc/nginx/nginx.conf
+        read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m,uid=101,gid=101
+      - /var/cache/nginx:rw,noexec,nosuid,nodev,size=128m,uid=101,gid=101
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:80/nginx-health >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - fmkal-internal
+
+  # ----------------------------------------------------------------------------
+  # 6. ClamAV Antivirüs (Demo & File Drop Tarama — Varsayılan Aktif)
+  # ----------------------------------------------------------------------------
+  clamav:
+    image: clamav/clamav:stable
+    container_name: fmkal-clamav
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - fmkal_clamav_db:/var/lib/clamav
+    healthcheck:
+      test: ["CMD", "clamdcheck.sh"]
+      interval: 60s
+      timeout: 15s
+      retries: 5
+      start_period: 180s
+    networks:
+      - fmkal-internal
+
+  # ----------------------------------------------------------------------------
+  # 7. OnlyOffice Document Server (Ofis Düzenleme — Varsayılan Aktif)
+  # ----------------------------------------------------------------------------
+  onlyoffice:
+    image: onlyoffice/documentserver:8.2
+    container_name: fmkal-onlyoffice
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      JWT_ENABLED: "true"
+      JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:?ONLYOFFICE_JWT_SECRET zorunludur}
+      JWT_HEADER: Authorization
+      ALLOW_PRIVATE_IP_ADDRESS: "true"
+    volumes:
+      - fmkal_onlyoffice_data:/var/www/onlyoffice/Data
+      - fmkal_onlyoffice_logs:/var/log/onlyoffice
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1/healthcheck | grep -q true"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 90s
+    networks:
+      - fmkal-internal
+
+volumes:
+  fmkal_postgres_data:
+  fmkal_redis_data:
+  fmkal_clamav_db:
+  fmkal_onlyoffice_data:
+  fmkal_onlyoffice_logs:
+
+networks:
+  fmkal-internal:
+    driver: bridge

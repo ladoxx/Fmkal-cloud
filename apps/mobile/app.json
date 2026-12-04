@@ -1,0 +1,52 @@
+{
+  "expo": {
+    "name": "FMKAL Cloud",
+    "slug": "fmkal-cloud",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "scheme": "fmkal-cloud",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.fmkal.cloud",
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "FMKAL Cloud uses Face ID to unlock your Private Vault and Password Vault.",
+        "NSPhotoLibraryUsageDescription": "FMKAL Cloud accesses your photo library to automatically back up your photos to your personal cloud.",
+        "NSPhotoLibraryAddUsageDescription": "FMKAL Cloud saves downloaded media to your photo library.",
+        "UIBackgroundModes": [
+          "audio",
+          "fetch"
+        ]
+      }
+    },
+    "android": {
+      "package": "com.fmkal.cloud",
+      "permissions": [
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT",
+        "READ_MEDIA_IMAGES",
+        "READ_MEDIA_VIDEO",
+        "READ_EXTERNAL_STORAGE",
+        "RECEIVE_BOOT_COMPLETED",
+        "FOREGROUND_SERVICE"
+      ]
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "FMKAL Cloud uses Face ID to unlock your Private Vault and Password Vault."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Allow FMKAL Cloud to access your photos for automatic cloud backup.",
+          "savePhotosPermission": "Allow FMKAL Cloud to save photos to your device.",
+          "isAccessMediaLocationEnabled": true
+        }
+      ]
+    ]
+  }
+}

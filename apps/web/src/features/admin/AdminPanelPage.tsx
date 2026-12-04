@@ -1,0 +1,1625 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
+import { useTranslation } from 'react-i18next';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  FlaskConical,
+  HardDrive,
+  KeyRound,
+  Link2,
+  Loader2,
+  Lock,
+  Mail,
+  Monitor,
+  Plus,
+  RefreshCw,
+  Save,
+  Settings,
+  Shield,
+  ShieldCheck,
+  Trash2,
+  UserMinus,
+  UserPlus,
+  Users,
+} from 'lucide-react';
+import { StoragePoolType, UserRole } from '@fmkal/shared';
+import type {
+  AdminAuditLogItemDto,
+  AdminGroupDto,
+  AdminSessionItemDto,
+  AdminSystemSettingsDto,
+  AdminUserItemDto,
+  DemoStatusDto,
+  PublicLinkDto,
+  SmtpConfigDto,
+  StoragePoolInfo,
+} from '@fmkal/shared';
+import {
+  AmbientGlowCard,
+  CyberGlassModal,
+  GlassButton,
+  GlassInput,
+} from '../../design-system';
+import type { CyberGlassModalState } from '../../design-system';
+import { isApiError } from '../../lib/apiClient';
+import { useAuth } from '../../stores/authStore';
+import {
+  addGroupMember,
+  createAdminGroup,
+  createAdminUser,
+  createStoragePool,
+  deleteAdminGroup,
+  deleteAdminUser,
+  getAdminSettings,
+  getDemoStatus,
+  getSmtpConfig,
+  listAdminAuditLogs,
+  listAdminGroups,
+  listAdminPublicLinks,
+  listAdminSessions,
+  listAdminUsers,
+  listStoragePools,
+  provisionDemo,
+  removeGroupMember,
+  resetDemoNow,
+  revokeAdminPublicLink,
+  revokeAdminSession,
+  updateAdminSettings,
+  updateAdminUser,
+  updateMasterApprovalPin,
+  updateSmtpConfig,
+} from './adminApi';
+
+type AdminTab = 'users' | 'groups' | 'storage' | 'audit' | 'demo' | 'system';
+
+const BYTES_PER_GB = 1024 * 1024 * 1024;
+
+function formatBytes(sizeBytes: string | number | null): string {
+  if (sizeBytes === null) {
+    return '—';
+  }
+  const value = typeof sizeBytes === 'string' ? Number(sizeBytes) : sizeBytes;
+  if (!Number.isFinite(value) || value <= 0) {
+    return '0 B';
+  }
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'] as const;
+  const exponent = Math.min(
+    Math.floor(Math.log(value) / Math.log(1024)),
+    units.length - 1,
+  );
+  const scaled = value / 1024 ** exponent;
+  return `${scaled >= 100 || exponent === 0 ? scaled.toFixed(0) : scaled.toFixed(1)} ${units[exponent]}`;
+}
+
+export function AdminPanelPage() {
+  const { t, i18n } = useTranslation();
+  const { user } = useAuth();
+
+  const isSuperAdmin = user?.role === UserRole.SUPER_ADMIN;
+  const isAdmin = isSuperAdmin || user?.role === UserRole.ADMIN;
+
+  const [activeTab, setActiveTab] = useState<AdminTab>('users');
+  const [loading, setLoading] = useState<boolean>(true);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Data state
+  const [users, setUsers] = useState<readonly AdminUserItemDto[]>([]);
+  const [groups, setGroups] = useState<readonly AdminGroupDto[]>([]);
+  const [pools, setPools] = useState<readonly StoragePoolInfo[]>([]);
+  const [sessions, setSessions] = useState<readonly AdminSessionItemDto[]>([]);
+  const [publicLinks, setPublicLinks] = useState<readonly PublicLinkDto[]>([]);
+  const [auditLogs, setAuditLogs] = useState<readonly AdminAuditLogItemDto[]>(
+    [],
+  );
+  const [demoStatus, setDemoStatus] = useState<DemoStatusDto | null>(null);
+  const [settings, setSettings] = useState<AdminSystemSettingsDto | null>(null);
+  const [smtpConfig, setSmtpConfig] = useState<SmtpConfigDto | null>(null);
+
+  // Create User form state
+  const [newUsername, setNewUsername] = useState<string>('');
+  const [newEmail, setNewEmail] = useState<string>('');
+  const [newDisplayName, setNewDisplayName] = useState<string>('');
+  const [newPassword, setNewPassword] = useState<string>('');
+  const [newRole, setNewRole] = useState<UserRole>(UserRole.USER);
+  const [newQuotaGb, setNewQuotaGb] = useState<string>('10');
+  const [newUnlimitedQuota, setNewUnlimitedQuota] = useState<boolean>(false);
+
+  // Create Group & Member form state
+  const [groupName, setGroupName] = useState<string>('');
+  const [groupDescription, setGroupDescription] = useState<string>('');
+  const [memberPickByGroup, setMemberPickByGroup] = useState<
+    Readonly<Record<string, string>>
+  >({});
+
+  // Create Storage Pool form state
+  const [poolName, setPoolName] = useState<string>('');
+  const [poolSlug, setPoolSlug] = useState<string>('');
+  const [poolType, setPoolType] = useState<StoragePoolType>(
+    StoragePoolType.EXTERNAL_SSD,
+  );
+  const [poolMountPath, setPoolMountPath] = useState<string>('');
+
+  // Demo Sandbox form state
+  const [demoPassword, setDemoPassword] = useState<string>('');
+  const [demoResetting, setDemoResetting] = useState<boolean>(false);
+
+  // System Settings form state
+  const [siteName, setSiteName] = useState<string>('');
+  const [maintenanceMode, setMaintenanceMode] = useState<boolean>(false);
+  const [demoIntervalMin, setDemoIntervalMin] = useState<string>('60');
+
+  // Super Admin Master PIN update state
+  const [pinCurrentPassword, setPinCurrentPassword] = useState<string>('');
+  const [pinNewMaster, setPinNewMaster] = useState<string>('');
+  const [pinUpdating, setPinUpdating] = useState<boolean>(false);
+  const [pinUpdatedMsg, setPinUpdatedMsg] = useState<string | null>(null);
+
+  // Super Admin SMTP form state
+  const [smtpHost, setSmtpHost] = useState<string>('');
+  const [smtpPort, setSmtpPort] = useState<string>('587');
+  const [smtpSecure, setSmtpSecure] = useState<boolean>(false);
+  const [smtpUsername, setSmtpUsername] = useState<string>('');
+  const [smtpPassword, setSmtpPassword] = useState<string>('');
+  const [smtpFromEmail, setSmtpFromEmail] = useState<string>('');
+  const [smtpFromName, setSmtpFromName] = useState<string>('');
+  const [smtpEnabled, setSmtpEnabled] = useState<boolean>(false);
+  const [smtpSaving, setSmtpSaving] = useState<boolean>(false);
+  const [smtpSavedMsg, setSmtpSavedMsg] = useState<string | null>(null);
+
+  // Cyber-Glass Super Admin Approval Modal state (for regular ADMINs)
+  const [approvalOpen, setApprovalOpen] = useState<boolean>(false);
+  const [approvalPin, setApprovalPin] = useState<string>('');
+  const [approvalState, setApprovalState] =
+    useState<CyberGlassModalState>('default');
+  const [approvalError, setApprovalError] = useState<string | null>(null);
+  const pendingActionRef = useRef<
+    ((pin?: string) => Promise<void>) | null
+  >(null);
+
+  const resolveError = useCallback(
+    (error: unknown): string => {
+      const fallback = t('common.errorGeneric');
+      if (isApiError(error) && i18n.exists(error.messageKey)) {
+        return t(error.messageKey, { defaultValue: fallback });
+      }
+      return fallback;
+    },
+    [i18n, t],
+  );
+
+  const formatDateTime = useCallback(
+    (isoString: string | null): string => {
+      if (!isoString) {
+        return '—';
+      }
+      const date = new Date(isoString);
+      if (Number.isNaN(date.getTime())) {
+        return isoString;
+      }
+      return new Intl.DateTimeFormat(i18n.language, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      }).format(date);
+    },
+    [i18n.language],
+  );
+
+  const loadAll = useCallback(async (): Promise<void> => {
+    if (!isAdmin) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setBannerError(null);
+    try {
+      const [
+        usersData,
+        groupsData,
+        poolsData,
+        sessionsData,
+        linksData,
+        logsData,
+        demoData,
+        settingsData,
+        smtpData,
+      ] = await Promise.all([
+        listAdminUsers(),
+        listAdminGroups(),
+        listStoragePools(),
+        listAdminSessions(),
+        listAdminPublicLinks(),
+        listAdminAuditLogs(),
+        getDemoStatus(),
+        getAdminSettings(),
+        isSuperAdmin ? getSmtpConfig() : Promise.resolve(null),
+      ]);
+
+      setUsers(usersData);
+      setGroups(groupsData);
+      setPools(poolsData);
+      setSessions(sessionsData);
+      setPublicLinks(linksData);
+      setAuditLogs(logsData);
+      setDemoStatus(demoData);
+      setSettings(settingsData);
+      setSiteName(settingsData.siteName);
+      setMaintenanceMode(settingsData.maintenanceMode);
+      setDemoIntervalMin(String(settingsData.demoResetIntervalMin));
+
+      if (smtpData) {
+        setSmtpConfig(smtpData);
+        setSmtpHost(smtpData.host);
+        setSmtpPort(String(smtpData.port));
+        setSmtpSecure(smtpData.secure);
+        setSmtpUsername(smtpData.username);
+        setSmtpFromEmail(smtpData.fromEmail);
+        setSmtpFromName(smtpData.fromName);
+        setSmtpEnabled(smtpData.isEnabled);
+      }
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setLoading(false);
+    }
+  }, [isAdmin, isSuperAdmin, resolveError]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  // --- Super Admin Approval Wrapper ---
+  const runAdminMutation = useCallback(
+    (action: (pin?: string) => Promise<void>): void => {
+      setBannerError(null);
+      if (isSuperAdmin) {
+        void action(undefined).catch((error: unknown) => {
+          setBannerError(resolveError(error));
+        });
+        return;
+      }
+
+      pendingActionRef.current = action;
+      setApprovalPin('');
+      setApprovalError(null);
+      setApprovalState('default');
+      setApprovalOpen(true);
+    },
+    [isSuperAdmin, resolveError],
+  );
+
+  const closeApprovalModal = (): void => {
+    if (approvalState === 'verifying') {
+      return;
+    }
+    setApprovalOpen(false);
+    setApprovalPin('');
+    setApprovalError(null);
+    setApprovalState('default');
+    pendingActionRef.current = null;
+  };
+
+  const handleSubmitApprovalPin = async (
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    const trimmedPin = approvalPin.trim();
+    const action = pendingActionRef.current;
+    if (!trimmedPin || !action) {
+      return;
+    }
+
+    setApprovalState('verifying');
+    setApprovalError(null);
+    try {
+      await action(trimmedPin);
+      setApprovalState('verified');
+      window.setTimeout(() => {
+        setApprovalOpen(false);
+        setApprovalPin('');
+        setApprovalState('default');
+        pendingActionRef.current = null;
+      }, 450);
+    } catch (error: unknown) {
+      setApprovalState('error');
+      setApprovalError(resolveError(error));
+    }
+  };
+
+  // --- Tab 1: Users Mutations ---
+  const handleCreateUser = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const quotaNum = Number(newQuotaGb);
+    const quotaBytes =
+      newUnlimitedQuota || !Number.isFinite(quotaNum) || quotaNum <= 0
+        ? null
+        : String(Math.round(quotaNum * BYTES_PER_GB));
+
+    runAdminMutation(async (pin) => {
+      setBusyId('create-user');
+      try {
+        await createAdminUser(
+          {
+            username: newUsername.trim(),
+            email: newEmail.trim(),
+            displayName: newDisplayName.trim(),
+            password: newPassword,
+            role: newRole,
+            quotaBytes,
+          },
+          pin,
+        );
+        setNewUsername('');
+        setNewEmail('');
+        setNewDisplayName('');
+        setNewPassword('');
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  const handleToggleUserActive = (target: AdminUserItemDto): void => {
+    runAdminMutation(async (pin) => {
+      setBusyId(target.id);
+      try {
+        await updateAdminUser(target.id, { isActive: !target.isActive }, pin);
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  const handleDeleteUser = (target: AdminUserItemDto): void => {
+    runAdminMutation(async (pin) => {
+      setBusyId(target.id);
+      try {
+        await deleteAdminUser(target.id, pin);
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  // --- Tab 2: Groups Mutations ---
+  const handleCreateGroup = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (!groupName.trim()) {
+      return;
+    }
+    runAdminMutation(async (pin) => {
+      setBusyId('create-group');
+      try {
+        await createAdminGroup(
+          {
+            name: groupName.trim(),
+            description: groupDescription.trim() || undefined,
+          },
+          pin,
+        );
+        setGroupName('');
+        setGroupDescription('');
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  const handleAddMember = (groupId: string): void => {
+    const selectedUserId = memberPickByGroup[groupId];
+    if (!selectedUserId) {
+      return;
+    }
+    runAdminMutation(async (pin) => {
+      setBusyId(`add-member-${groupId}`);
+      try {
+        await addGroupMember(groupId, selectedUserId, pin);
+        setMemberPickByGroup((prev) => ({ ...prev, [groupId]: '' }));
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  const handleRemoveMember = (groupId: string, userId: string): void => {
+    runAdminMutation(async (pin) => {
+      setBusyId(`rm-member-${groupId}-${userId}`);
+      try {
+        await removeGroupMember(groupId, userId, pin);
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  const handleDeleteGroup = (groupId: string): void => {
+    runAdminMutation(async (pin) => {
+      setBusyId(`del-group-${groupId}`);
+      try {
+        await deleteAdminGroup(groupId, pin);
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  // --- Tab 3: Storage Pools ---
+  const handleCreatePool = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (!poolName.trim() || !poolSlug.trim() || !poolMountPath.trim()) {
+      return;
+    }
+    runAdminMutation(async (pin) => {
+      setBusyId('create-pool');
+      try {
+        await createStoragePool(
+          {
+            name: poolName.trim(),
+            slug: poolSlug.trim(),
+            type: poolType,
+            mountPath: poolMountPath.trim(),
+          },
+          pin,
+        );
+        setPoolName('');
+        setPoolSlug('');
+        setPoolMountPath('');
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  // --- Tab 4: Audit / Emergency Revocations ---
+  const handleRevokeSession = (sessionId: string): void => {
+    runAdminMutation(async (pin) => {
+      setBusyId(`sess-${sessionId}`);
+      try {
+        await revokeAdminSession(sessionId, pin);
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  const handleRevokePublicLink = (linkId: string): void => {
+    runAdminMutation(async (pin) => {
+      setBusyId(`link-${linkId}`);
+      try {
+        await revokeAdminPublicLink(linkId, pin);
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  // --- Tab 5: Demo Sandbox ---
+  const handleProvisionDemo = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    if (!demoPassword.trim()) {
+      return;
+    }
+    runAdminMutation(async (pin) => {
+      setBusyId('provision-demo');
+      try {
+        const updated = await provisionDemo(
+          { password: demoPassword },
+          pin,
+        );
+        setDemoStatus(updated);
+        setDemoPassword('');
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  const handleResetDemoNow = (): void => {
+    runAdminMutation(async (pin) => {
+      setDemoResetting(true);
+      try {
+        const updated = await resetDemoNow(pin);
+        setDemoStatus(updated);
+      } finally {
+        setDemoResetting(false);
+      }
+    });
+  };
+
+  // --- Tab 6: System Settings, Master PIN (Super Admin), SMTP (Super Admin) ---
+  const handleSaveSystemSettings = (
+    event: FormEvent<HTMLFormElement>,
+  ): void => {
+    event.preventDefault();
+    const interval = Number(demoIntervalMin);
+    runAdminMutation(async (pin) => {
+      setBusyId('save-settings');
+      try {
+        const updated = await updateAdminSettings(
+          {
+            siteName: siteName.trim() || undefined,
+            maintenanceMode,
+            demoResetIntervalMin:
+              Number.isFinite(interval) && interval > 0 ? interval : undefined,
+          },
+          pin,
+        );
+        setSettings(updated);
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  const handleUpdateMasterPin = async (
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    if (!isSuperAdmin) {
+      return;
+    }
+    setPinUpdating(true);
+    setPinUpdatedMsg(null);
+    setBannerError(null);
+    try {
+      await updateMasterApprovalPin({
+        currentPassword: pinCurrentPassword,
+        newMasterPin: pinNewMaster,
+      });
+      setPinCurrentPassword('');
+      setPinNewMaster('');
+      setPinUpdatedMsg(t('admin.masterPinUpdated'));
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setPinUpdating(false);
+    }
+  };
+
+  const handleSaveSmtp = async (
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    if (!isSuperAdmin) {
+      return;
+    }
+    setSmtpSaving(true);
+    setSmtpSavedMsg(null);
+    setBannerError(null);
+    try {
+      const updated = await updateSmtpConfig({
+        host: smtpHost.trim(),
+        port: Number(smtpPort) || 587,
+        secure: smtpSecure,
+        username: smtpUsername.trim(),
+        password: smtpPassword || undefined,
+        fromEmail: smtpFromEmail.trim(),
+        fromName: smtpFromName.trim(),
+        isEnabled: smtpEnabled,
+      });
+      setSmtpConfig(updated);
+      setSmtpPassword('');
+      setSmtpSavedMsg(t('admin.smtpSaved'));
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setSmtpSaving(false);
+    }
+  };
+
+  if (!isAdmin) {
+    return (
+      <AmbientGlowCard glow="crimson" padding="lg">
+        <div className="flex items-center gap-3 text-sm text-[var(--fmkal-accent-danger)]">
+          <Lock size={18} aria-hidden="true" />
+          <span>{t('errors.forbidden')}</span>
+        </div>
+      </AmbientGlowCard>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* Header */}
+      <section className="flex flex-wrap items-center justify-between gap-4 px-1">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-[var(--fmkal-surface-glass-strong)] border border-[var(--fmkal-border-glass)]">
+            <Shield
+              size={20}
+              className="text-[var(--fmkal-glow-purple)]"
+              aria-hidden="true"
+            />
+          </div>
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-[var(--fmkal-text-primary)]">
+              {t('admin.title')}
+            </h1>
+            <p className="text-xs text-[var(--fmkal-text-secondary)]">
+              {t('admin.subtitle')}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* 6 Glassy Tabs */}
+      <AmbientGlowCard glow="purple" glowIntensity="subtle" padding="sm">
+        <div
+          role="tablist"
+          aria-label={t('admin.title')}
+          className="flex flex-wrap items-center gap-1.5"
+        >
+          {(
+            [
+              {
+                id: 'users',
+                label: t('admin.usersTab'),
+                icon: <Users size={14} />,
+              },
+              {
+                id: 'groups',
+                label: t('admin.groupsTab'),
+                icon: <UserPlus size={14} />,
+              },
+              {
+                id: 'storage',
+                label: t('admin.storageTab'),
+                icon: <HardDrive size={14} />,
+              },
+              {
+                id: 'audit',
+                label: t('admin.auditTab'),
+                icon: <Activity size={14} />,
+              },
+              {
+                id: 'demo',
+                label: t('admin.demoTab'),
+                icon: <FlaskConical size={14} />,
+              },
+              {
+                id: 'system',
+                label: t('admin.systemTab'),
+                icon: <Settings size={14} />,
+              },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                activeTab === tab.id
+                  ? 'bg-[var(--fmkal-surface-pill-active)] text-[var(--fmkal-text-on-pill)]'
+                  : 'text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)] hover:bg-[var(--fmkal-surface-pill-hover)]'
+              }`}
+            >
+              {tab.icon}
+              <span>{tab.label}</span>
+            </button>
+          ))}
+        </div>
+      </AmbientGlowCard>
+
+      {/* Banner Error */}
+      {bannerError && (
+        <div
+          role="alert"
+          className="flex items-center gap-3 px-4 py-3 rounded-2xl border border-[var(--fmkal-accent-danger)] bg-[var(--fmkal-accent-danger-soft)] text-sm text-[var(--fmkal-text-primary)]"
+        >
+          <AlertTriangle
+            size={16}
+            className="text-[var(--fmkal-accent-danger)] shrink-0"
+            aria-hidden="true"
+          />
+          <span>{bannerError}</span>
+        </div>
+      )}
+
+      {loading ? (
+        <AmbientGlowCard glow="blue" padding="lg">
+          <div className="flex items-center justify-center gap-3 py-12 text-sm text-[var(--fmkal-text-secondary)]">
+            <Loader2 size={18} className="animate-spin" aria-hidden="true" />
+            <span>{t('common.loading')}</span>
+          </div>
+        </AmbientGlowCard>
+      ) : activeTab === 'users' ? (
+        /* TAB 1: USERS */
+        <div className="flex flex-col gap-5">
+          <AmbientGlowCard glow="cyan" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-4">
+              {t('admin.createUser')}
+            </h2>
+            <form
+              onSubmit={handleCreateUser}
+              className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3"
+            >
+              <GlassInput
+                size="sm"
+                label={t('admin.username')}
+                value={newUsername}
+                onChange={(e) => setNewUsername(e.target.value)}
+                required
+              />
+              <GlassInput
+                size="sm"
+                type="email"
+                label={t('admin.email')}
+                value={newEmail}
+                onChange={(e) => setNewEmail(e.target.value)}
+                required
+              />
+              <GlassInput
+                size="sm"
+                label={t('admin.displayName')}
+                value={newDisplayName}
+                onChange={(e) => setNewDisplayName(e.target.value)}
+                required
+              />
+              <GlassInput
+                size="sm"
+                type="password"
+                label={t('admin.password')}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+              />
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-medium text-[var(--fmkal-text-secondary)]">
+                  {t('admin.role')}
+                </label>
+                <select
+                  value={newRole}
+                  onChange={(e) => setNewRole(e.target.value as UserRole)}
+                  className="rounded-xl px-3 py-2 text-sm bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] text-[var(--fmkal-text-primary)]"
+                >
+                  <option value={UserRole.USER}>{UserRole.USER}</option>
+                  <option value={UserRole.ADMIN}>{UserRole.ADMIN}</option>
+                </select>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <GlassInput
+                  size="sm"
+                  type="number"
+                  min={1}
+                  label={t('admin.quotaGb')}
+                  disabled={newUnlimitedQuota}
+                  value={newQuotaGb}
+                  onChange={(e) => setNewQuotaGb(e.target.value)}
+                />
+                <label className="inline-flex items-center gap-2 text-xs text-[var(--fmkal-text-secondary)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={newUnlimitedQuota}
+                    onChange={(e) => setNewUnlimitedQuota(e.target.checked)}
+                    className="rounded accent-[var(--fmkal-accent-electric)]"
+                  />
+                  <span>{t('admin.unlimitedQuota')}</span>
+                </label>
+              </div>
+              <div className="sm:col-span-2 lg:col-span-3 flex justify-end pt-1">
+                <GlassButton
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  loading={busyId === 'create-user'}
+                  leftIcon={<Plus size={14} />}
+                >
+                  {t('admin.createUser')}
+                </GlassButton>
+              </div>
+            </form>
+          </AmbientGlowCard>
+
+          <AmbientGlowCard glow="purple" glowIntensity="subtle" padding="none">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="border-b border-[var(--fmkal-surface-divider)] text-xs uppercase tracking-wider text-[var(--fmkal-text-muted)]">
+                    <th className="py-3 px-4">{t('admin.displayName')}</th>
+                    <th className="py-3 px-4">{t('admin.role')}</th>
+                    <th className="py-3 px-4">{t('admin.quotaGb')}</th>
+                    <th className="py-3 px-4">{t('admin.activeStatus')}</th>
+                    <th className="py-3 px-4 text-right">
+                      {t('files.actionsColumn')}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--fmkal-surface-divider)]">
+                  {users.map((item) => {
+                    const isRowSuperAdmin = item.role === UserRole.SUPER_ADMIN;
+                    const isBusy = busyId === item.id;
+                    return (
+                      <tr
+                        key={item.id}
+                        className="hover:bg-[var(--fmkal-surface-pill-hover)]"
+                      >
+                        <td className="py-3 px-4">
+                          <p className="font-medium text-[var(--fmkal-text-primary)]">
+                            {item.displayName}
+                          </p>
+                          <p className="text-xs text-[var(--fmkal-text-muted)]">
+                            @{item.username} · {item.email}
+                          </p>
+                        </td>
+                        <td className="py-3 px-4">
+                          <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--fmkal-accent-electric-soft)] text-[var(--fmkal-accent-electric)]">
+                            {item.role}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4 text-xs text-[var(--fmkal-text-secondary)] whitespace-nowrap">
+                          {formatBytes(item.usedBytes)} /{' '}
+                          {item.quotaBytes === null
+                            ? t('status.quotaUnlimited')
+                            : formatBytes(item.quotaBytes)}
+                        </td>
+                        <td className="py-3 px-4">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                              item.isActive
+                                ? 'bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]'
+                                : 'bg-[var(--fmkal-accent-danger-soft)] text-[var(--fmkal-accent-danger)]'
+                            }`}
+                          >
+                            {item.isActive
+                              ? t('admin.activeStatus')
+                              : t('admin.disabledStatus')}
+                          </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          <div className="flex items-center justify-end gap-2">
+                            {isRowSuperAdmin ? (
+                              <span
+                                title={t('admin.superAdminProtected')}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]"
+                              >
+                                <ShieldCheck size={13} aria-hidden="true" />
+                                <span>{UserRole.SUPER_ADMIN}</span>
+                              </span>
+                            ) : (
+                              <>
+                                <GlassButton
+                                  variant="glass"
+                                  size="sm"
+                                  loading={isBusy}
+                                  onClick={() => handleToggleUserActive(item)}
+                                >
+                                  {t('admin.toggleActive')}
+                                </GlassButton>
+                                <GlassButton
+                                  variant="danger"
+                                  size="sm"
+                                  loading={isBusy}
+                                  onClick={() => handleDeleteUser(item)}
+                                  leftIcon={<Trash2 size={13} />}
+                                >
+                                  {t('admin.deleteUser')}
+                                </GlassButton>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </AmbientGlowCard>
+        </div>
+      ) : activeTab === 'groups' ? (
+        /* TAB 2: GROUPS */
+        <div className="flex flex-col gap-5">
+          <AmbientGlowCard glow="blue" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-3">
+              {t('admin.createGroup')}
+            </h2>
+            <form
+              onSubmit={handleCreateGroup}
+              className="flex flex-wrap items-end gap-3"
+            >
+              <div className="flex-1 min-w-[200px]">
+                <GlassInput
+                  size="sm"
+                  label={t('admin.groupName')}
+                  value={groupName}
+                  onChange={(e) => setGroupName(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="flex-1 min-w-[220px]">
+                <GlassInput
+                  size="sm"
+                  label={t('admin.groupDescription')}
+                  value={groupDescription}
+                  onChange={(e) => setGroupDescription(e.target.value)}
+                />
+              </div>
+              <GlassButton
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={busyId === 'create-group'}
+                leftIcon={<Plus size={14} />}
+              >
+                {t('admin.createGroup')}
+              </GlassButton>
+            </form>
+          </AmbientGlowCard>
+
+          {groups.length === 0 ? (
+            <AmbientGlowCard glow="cyan" glowIntensity="subtle" padding="lg">
+              <p className="text-center text-sm text-[var(--fmkal-text-secondary)]">
+                {t('admin.noGroups')}
+              </p>
+            </AmbientGlowCard>
+          ) : (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {groups.map((group) => {
+                const memberIds = new Set(group.members.map((m) => m.userId));
+                const availableUsers = users.filter(
+                  (u) => !memberIds.has(u.id),
+                );
+                return (
+                  <AmbientGlowCard
+                    key={group.id}
+                    glow="cyan"
+                    glowIntensity="subtle"
+                    padding="md"
+                  >
+                    <div className="flex flex-col gap-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-base font-semibold text-[var(--fmkal-text-primary)]">
+                            {group.name}
+                          </h3>
+                          {group.description && (
+                            <p className="text-xs text-[var(--fmkal-text-secondary)]">
+                              {group.description}
+                            </p>
+                          )}
+                        </div>
+                        <GlassButton
+                          variant="danger"
+                          size="sm"
+                          loading={busyId === `del-group-${group.id}`}
+                          onClick={() => handleDeleteGroup(group.id)}
+                          leftIcon={<Trash2 size={13} />}
+                        >
+                          {t('common.revoke')}
+                        </GlassButton>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {group.members.map((member) => (
+                          <span
+                            key={member.userId}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-subtle)] text-[var(--fmkal-text-primary)]"
+                          >
+                            <span>@{member.username}</span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleRemoveMember(group.id, member.userId)
+                              }
+                              aria-label={t('admin.removeMember')}
+                              className="text-[var(--fmkal-text-muted)] hover:text-[var(--fmkal-accent-danger)] cursor-pointer"
+                            >
+                              <UserMinus size={12} aria-hidden="true" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+
+                      {availableUsers.length > 0 && (
+                        <div className="flex items-center gap-2 pt-2 border-t border-[var(--fmkal-surface-divider)]">
+                          <select
+                            value={memberPickByGroup[group.id] ?? ''}
+                            onChange={(e) =>
+                              setMemberPickByGroup((prev) => ({
+                                ...prev,
+                                [group.id]: e.target.value,
+                              }))
+                            }
+                            className="flex-1 rounded-xl px-3 py-1.5 text-xs bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] text-[var(--fmkal-text-primary)]"
+                          >
+                            <option value="">{t('admin.addMember')}...</option>
+                            {availableUsers.map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.displayName} (@{u.username})
+                              </option>
+                            ))}
+                          </select>
+                          <GlassButton
+                            variant="glass"
+                            size="sm"
+                            loading={busyId === `add-member-${group.id}`}
+                            disabled={!memberPickByGroup[group.id]}
+                            onClick={() => handleAddMember(group.id)}
+                            leftIcon={<UserPlus size={13} />}
+                          >
+                            {t('admin.addMember')}
+                          </GlassButton>
+                        </div>
+                      )}
+                    </div>
+                  </AmbientGlowCard>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : activeTab === 'storage' ? (
+        /* TAB 3: STORAGE POOLS */
+        <div className="flex flex-col gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {pools.map((pool) => (
+              <AmbientGlowCard
+                key={pool.id}
+                glow={pool.mounted ? 'emerald' : 'crimson'}
+                glowIntensity="subtle"
+                padding="md"
+              >
+                <div className="flex flex-col gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[var(--fmkal-text-primary)]">
+                      {pool.name}
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                        pool.mounted
+                          ? 'bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]'
+                          : 'bg-[var(--fmkal-accent-danger-soft)] text-[var(--fmkal-accent-danger)]'
+                      }`}
+                    >
+                      {pool.mounted
+                        ? t('files.poolMounted')
+                        : t('files.poolUnmounted')}
+                    </span>
+                  </div>
+                  <p className="font-mono text-xs text-[var(--fmkal-text-muted)] truncate">
+                    {pool.mountPath}
+                  </p>
+                  <p className="text-xs text-[var(--fmkal-text-secondary)]">
+                    {pool.type} · {formatBytes(pool.freeBytes)} /{' '}
+                    {formatBytes(pool.totalBytes)}
+                  </p>
+                </div>
+              </AmbientGlowCard>
+            ))}
+          </div>
+
+          <AmbientGlowCard glow="amber" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-4">
+              {t('admin.addStoragePool')}
+            </h2>
+            <form
+              onSubmit={handleCreatePool}
+              className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+            >
+              <GlassInput
+                size="sm"
+                label={t('admin.poolName')}
+                value={poolName}
+                onChange={(e) => setPoolName(e.target.value)}
+                required
+              />
+              <GlassInput
+                size="sm"
+                label={t('admin.poolSlug')}
+                value={poolSlug}
+                onChange={(e) => setPoolSlug(e.target.value)}
+                required
+              />
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-medium text-[var(--fmkal-text-secondary)]">
+                  {t('admin.poolType')}
+                </label>
+                <select
+                  value={poolType}
+                  onChange={(e) =>
+                    setPoolType(e.target.value as StoragePoolType)
+                  }
+                  className="rounded-xl px-3 py-2 text-sm bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] text-[var(--fmkal-text-primary)]"
+                >
+                  {Object.values(StoragePoolType).map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <GlassInput
+                size="sm"
+                label={t('admin.mountPath')}
+                value={poolMountPath}
+                onChange={(e) => setPoolMountPath(e.target.value)}
+                required
+              />
+              <div className="sm:col-span-2 flex justify-end pt-1">
+                <GlassButton
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  loading={busyId === 'create-pool'}
+                  leftIcon={<Plus size={14} />}
+                >
+                  {t('admin.addStoragePool')}
+                </GlassButton>
+              </div>
+            </form>
+          </AmbientGlowCard>
+        </div>
+      ) : activeTab === 'audit' ? (
+        /* TAB 4: SECURITY & AUDIT */
+        <div className="flex flex-col gap-5">
+          {/* Active Sessions */}
+          <AmbientGlowCard glow="cyan" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-3 flex items-center gap-2">
+              <Monitor size={15} aria-hidden="true" />
+              <span>
+                {t('admin.activeSessions')} ({sessions.length})
+              </span>
+            </h2>
+            <ul className="divide-y divide-[var(--fmkal-surface-divider)] text-xs">
+              {sessions.map((sess) => (
+                <li
+                  key={sess.id}
+                  className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div>
+                    <span className="font-medium text-[var(--fmkal-text-primary)]">
+                      @{sess.username}
+                    </span>{' '}
+                    · {sess.deviceName} ·{' '}
+                    <span className="font-mono text-[var(--fmkal-text-muted)]">
+                      {sess.ipAddress}
+                    </span>
+                  </div>
+                  <GlassButton
+                    variant="danger"
+                    size="sm"
+                    loading={busyId === `sess-${sess.id}`}
+                    onClick={() => handleRevokeSession(sess.id)}
+                  >
+                    {t('common.revoke')}
+                  </GlassButton>
+                </li>
+              ))}
+            </ul>
+          </AmbientGlowCard>
+
+          {/* Active Public Links */}
+          <AmbientGlowCard glow="amber" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-3 flex items-center gap-2">
+              <Link2 size={15} aria-hidden="true" />
+              <span>
+                {t('admin.activePublicLinks')} ({publicLinks.length})
+              </span>
+            </h2>
+            <ul className="divide-y divide-[var(--fmkal-surface-divider)] text-xs">
+              {publicLinks.map((link) => (
+                <li
+                  key={link.id}
+                  className="py-2.5 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div>
+                    <span className="font-medium text-[var(--fmkal-text-primary)]">
+                      {link.resourceName}
+                    </span>{' '}
+                    · {formatDateTime(link.createdAt)}
+                  </div>
+                  <GlassButton
+                    variant="danger"
+                    size="sm"
+                    loading={busyId === `link-${link.id}`}
+                    onClick={() => handleRevokePublicLink(link.id)}
+                  >
+                    {t('common.revoke')}
+                  </GlassButton>
+                </li>
+              ))}
+            </ul>
+          </AmbientGlowCard>
+
+          {/* Audit Logs */}
+          <AmbientGlowCard glow="purple" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-3 flex items-center gap-2">
+              <Activity size={15} aria-hidden="true" />
+              <span>{t('admin.auditLogs')}</span>
+            </h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <tbody className="divide-y divide-[var(--fmkal-surface-divider)]">
+                  {auditLogs.map((log) => (
+                    <tr key={log.id}>
+                      <td className="py-2.5 pr-3 font-medium text-[var(--fmkal-text-primary)]">
+                        {log.actorUsername ? `@${log.actorUsername}` : 'system'}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono px-2 py-0.5 rounded bg-[var(--fmkal-surface-input)]">
+                            {log.action}
+                          </span>
+                          {log.approvedByMasterPin && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]">
+                              <ShieldCheck size={11} aria-hidden="true" />
+                              {t('admin.masterPinApproved')}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="py-2.5 pr-3 font-mono text-[var(--fmkal-text-muted)]">
+                        {log.ipAddress ?? '—'}
+                      </td>
+                      <td className="py-2.5 text-right text-[var(--fmkal-text-secondary)] whitespace-nowrap">
+                        {formatDateTime(log.createdAt)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </AmbientGlowCard>
+        </div>
+      ) : activeTab === 'demo' ? (
+        /* TAB 5: DEMO SANDBOX */
+        <AmbientGlowCard glow="teal" glowIntensity="subtle" padding="md">
+          <div className="flex flex-col gap-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-[var(--fmkal-text-primary)]">
+                  {t('admin.demoTitle')}
+                </h2>
+                <p className="mt-1 text-xs text-[var(--fmkal-text-secondary)]">
+                  {t('admin.demoSubtitle')}
+                </p>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-full text-xs font-medium ${
+                  demoStatus?.enabled
+                    ? 'bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]'
+                    : 'bg-[var(--fmkal-accent-warning-soft)] text-[var(--fmkal-accent-warning)]'
+                }`}
+              >
+                {demoStatus?.enabled
+                  ? t('admin.demoEnabled')
+                  : t('admin.demoNotProvisioned')}
+              </span>
+            </div>
+
+            {demoStatus?.enabled && (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="rounded-xl p-3 bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-subtle)]">
+                  <p className="text-[var(--fmkal-text-muted)]">
+                    {t('admin.username')}
+                  </p>
+                  <p className="mt-1 font-semibold text-[var(--fmkal-text-primary)]">
+                    @{demoStatus.username ?? 'demo'}
+                  </p>
+                </div>
+                <div className="rounded-xl p-3 bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-subtle)]">
+                  <p className="text-[var(--fmkal-text-muted)]">
+                    {t('status.storageUsed')}
+                  </p>
+                  <p className="mt-1 font-semibold text-[var(--fmkal-text-primary)]">
+                    {formatBytes(demoStatus.usedBytes)} /{' '}
+                    {formatBytes(demoStatus.quotaBytes)}
+                  </p>
+                </div>
+                <div className="rounded-xl p-3 bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-subtle)]">
+                  <p className="text-[var(--fmkal-text-muted)]">
+                    {t('admin.nextReset')}
+                  </p>
+                  <p className="mt-1 font-semibold text-[var(--fmkal-text-primary)]">
+                    {formatDateTime(demoStatus.nextResetAt)}
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <form
+              onSubmit={handleProvisionDemo}
+              className="flex flex-wrap items-end gap-3 pt-2 border-t border-[var(--fmkal-surface-divider)]"
+            >
+              <div className="flex-1 min-w-[220px]">
+                <GlassInput
+                  size="sm"
+                  type="password"
+                  label={t('admin.demoPasswordLabel')}
+                  value={demoPassword}
+                  onChange={(e) => setDemoPassword(e.target.value)}
+                  required
+                />
+              </div>
+              <GlassButton
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={busyId === 'provision-demo'}
+                leftIcon={<FlaskConical size={14} />}
+              >
+                {t('admin.provisionDemo')}
+              </GlassButton>
+              {demoStatus?.enabled && (
+                <GlassButton
+                  variant="danger"
+                  size="sm"
+                  loading={demoResetting}
+                  onClick={handleResetDemoNow}
+                  leftIcon={<RefreshCw size={14} />}
+                >
+                  {demoResetting
+                    ? t('admin.demoResetting')
+                    : t('admin.resetDemoNow')}
+                </GlassButton>
+              )}
+            </form>
+          </div>
+        </AmbientGlowCard>
+      ) : (
+        /* TAB 6: SYSTEM & SMTP */
+        <div className="flex flex-col gap-5">
+          {/* General System Settings */}
+          <AmbientGlowCard glow="cyan" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-4">
+              {t('admin.systemSettings')}
+            </h2>
+            <form
+              onSubmit={handleSaveSystemSettings}
+              className="grid grid-cols-1 sm:grid-cols-2 gap-4"
+            >
+              <GlassInput
+                size="sm"
+                label={t('admin.siteName')}
+                value={siteName}
+                onChange={(e) => setSiteName(e.target.value)}
+              />
+              <GlassInput
+                size="sm"
+                type="number"
+                min={5}
+                label={t('admin.demoIntervalMin')}
+                value={demoIntervalMin}
+                onChange={(e) => setDemoIntervalMin(e.target.value)}
+              />
+              <label className="sm:col-span-2 inline-flex items-center gap-2.5 text-xs font-medium text-[var(--fmkal-text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={maintenanceMode}
+                  onChange={(e) => setMaintenanceMode(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[var(--fmkal-accent-warning)]"
+                />
+                <span>{t('admin.maintenanceMode')}</span>
+              </label>
+              <div className="sm:col-span-2 flex justify-end">
+                <GlassButton
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  loading={busyId === 'save-settings'}
+                  leftIcon={<Save size={14} />}
+                >
+                  {t('common.save')}
+                </GlassButton>
+              </div>
+            </form>
+            {settings && (
+              <p className="mt-2 text-[11px] text-[var(--fmkal-text-muted)]">
+                {t('admin.siteName')}: {settings.siteName}
+              </p>
+            )}
+          </AmbientGlowCard>
+
+          {/* SUPER_ADMIN ONLY: Master Approval PIN & SMTP */}
+          {isSuperAdmin ? (
+            <>
+              <AmbientGlowCard glow="amber" glowIntensity="subtle" padding="md">
+                <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-4 flex items-center gap-2">
+                  <KeyRound size={15} aria-hidden="true" />
+                  <span>{t('admin.masterPinSection')}</span>
+                </h2>
+                {pinUpdatedMsg && (
+                  <div className="mb-3 flex items-center gap-2 px-3 py-2 rounded-xl text-xs bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]">
+                    <CheckCircle2 size={14} aria-hidden="true" />
+                    <span>{pinUpdatedMsg}</span>
+                  </div>
+                )}
+                <form
+                  onSubmit={(e) => void handleUpdateMasterPin(e)}
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                >
+                  <GlassInput
+                    size="sm"
+                    type="password"
+                    label={t('admin.currentPassword')}
+                    value={pinCurrentPassword}
+                    onChange={(e) => setPinCurrentPassword(e.target.value)}
+                    required
+                  />
+                  <GlassInput
+                    size="sm"
+                    type="password"
+                    label={t('admin.newMasterPin')}
+                    value={pinNewMaster}
+                    onChange={(e) => setPinNewMaster(e.target.value)}
+                    required
+                  />
+                  <div className="sm:col-span-2 flex justify-end">
+                    <GlassButton
+                      type="submit"
+                      variant="emerald"
+                      size="sm"
+                      loading={pinUpdating}
+                      leftIcon={<KeyRound size={14} />}
+                    >
+                      {t('admin.updateMasterPin')}
+                    </GlassButton>
+                  </div>
+                </form>
+              </AmbientGlowCard>
+
+              <AmbientGlowCard
+                glow="purple"
+                glowIntensity="subtle"
+                padding="md"
+              >
+                <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-4 flex items-center gap-2">
+                  <Mail size={15} aria-hidden="true" />
+                  <span>{t('admin.smtpSection')}</span>
+                </h2>
+                {smtpSavedMsg && (
+                  <div className="mb-3 flex items-center gap-2 px-3 py-2 rounded-xl text-xs bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]">
+                    <CheckCircle2 size={14} aria-hidden="true" />
+                    <span>{smtpSavedMsg}</span>
+                  </div>
+                )}
+                <form
+                  onSubmit={(e) => void handleSaveSmtp(e)}
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                >
+                  <GlassInput
+                    size="sm"
+                    label={t('admin.smtpHost')}
+                    value={smtpHost}
+                    onChange={(e) => setSmtpHost(e.target.value)}
+                    required
+                  />
+                  <GlassInput
+                    size="sm"
+                    type="number"
+                    label={t('admin.smtpPort')}
+                    value={smtpPort}
+                    onChange={(e) => setSmtpPort(e.target.value)}
+                    required
+                  />
+                  <GlassInput
+                    size="sm"
+                    label={t('admin.smtpUsername')}
+                    value={smtpUsername}
+                    onChange={(e) => setSmtpUsername(e.target.value)}
+                  />
+                  <GlassInput
+                    size="sm"
+                    type="password"
+                    label={t('admin.smtpPassword')}
+                    placeholder={smtpConfig?.hasPassword ? '••••••••' : ''}
+                    value={smtpPassword}
+                    onChange={(e) => setSmtpPassword(e.target.value)}
+                  />
+                  <GlassInput
+                    size="sm"
+                    type="email"
+                    label={t('admin.smtpFromEmail')}
+                    value={smtpFromEmail}
+                    onChange={(e) => setSmtpFromEmail(e.target.value)}
+                    required
+                  />
+                  <GlassInput
+                    size="sm"
+                    label={t('admin.smtpFromName')}
+                    value={smtpFromName}
+                    onChange={(e) => setSmtpFromName(e.target.value)}
+                  />
+                  <label className="inline-flex items-center gap-2 text-xs text-[var(--fmkal-text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={smtpSecure}
+                      onChange={(e) => setSmtpSecure(e.target.checked)}
+                      className="rounded accent-[var(--fmkal-accent-electric)]"
+                    />
+                    <span>{t('admin.smtpSecure')}</span>
+                  </label>
+                  <label className="inline-flex items-center gap-2 text-xs text-[var(--fmkal-text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={smtpEnabled}
+                      onChange={(e) => setSmtpEnabled(e.target.checked)}
+                      className="rounded accent-[var(--fmkal-accent-emerald)]"
+                    />
+                    <span>{t('admin.smtpEnabled')}</span>
+                  </label>
+                  <div className="sm:col-span-2 flex justify-end pt-1">
+                    <GlassButton
+                      type="submit"
+                      variant="primary"
+                      size="sm"
+                      loading={smtpSaving}
+                      leftIcon={<Save size={14} />}
+                    >
+                      {t('common.save')}
+                    </GlassButton>
+                  </div>
+                </form>
+              </AmbientGlowCard>
+            </>
+          ) : (
+            <div className="flex items-center gap-3 px-4 py-3 rounded-2xl border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-glass)] text-xs text-[var(--fmkal-text-secondary)]">
+              <Lock size={15} aria-hidden="true" />
+              <span>{t('admin.smtpSuperAdminOnly')}</span>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Cyber-Glass Super Admin Approval PIN Modal (for regular ADMINs) */}
+      <CyberGlassModal
+        open={approvalOpen}
+        onClose={closeApprovalModal}
+        closeAriaLabel={t('common.close')}
+        state={approvalState}
+        maxWidth="sm"
+        headerIcon={<ShieldCheck size={20} />}
+        title={t('admin.approvalModalTitle')}
+        subtitle={t('admin.approvalModalSubtitle')}
+      >
+        <form
+          onSubmit={(event) => void handleSubmitApprovalPin(event)}
+          className="flex flex-col gap-4"
+        >
+          <GlassInput
+            type="password"
+            placeholder={t('admin.approvalPinPlaceholder')}
+            value={approvalPin}
+            onChange={(event) => setApprovalPin(event.target.value)}
+            errorText={approvalError ?? undefined}
+            required
+            autoFocus
+          />
+          <div className="flex items-center justify-end gap-2">
+            <GlassButton
+              variant="ghost"
+              size="sm"
+              disabled={approvalState === 'verifying'}
+              onClick={closeApprovalModal}
+            >
+              {t('common.cancel')}
+            </GlassButton>
+            <GlassButton
+              type="submit"
+              variant="emerald"
+              size="sm"
+              loading={approvalState === 'verifying'}
+              leftIcon={<ShieldCheck size={14} />}
+            >
+              {t('admin.approvalConfirm')}
+            </GlassButton>
+          </div>
+        </form>
+      </CyberGlassModal>
+    </div>
+  );
+}

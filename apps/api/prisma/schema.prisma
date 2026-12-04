@@ -1,0 +1,890 @@
+// FMKAL Cloud — Phase 1 PostgreSQL Prisma Schema
+// Prisma 6 (prisma-client-js, postgresql)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================================
+// ENUMS
+// ============================================================================
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  USER
+  DEMO
+}
+
+enum AclPermission {
+  READ
+  WRITE
+  EDIT
+  DELETE
+}
+
+enum ShareDiscoveryPolicy {
+  CONTACTS_ONLY
+  EXACT_MATCH
+  NOBODY
+}
+
+enum StoragePoolType {
+  DEFAULT
+  EXTERNAL_SSD
+  MEDIA_HDD
+  BACKUP
+  DEMO_SANDBOX
+}
+
+enum ContactStatus {
+  PENDING
+  ACCEPTED
+  BLOCKED
+}
+
+// ============================================================================
+// IDENTITY, AUTH & CONTACTS
+// ============================================================================
+
+model User {
+  id              String               @id @default(uuid())
+  username        String               @unique
+  email           String               @unique
+  displayName     String
+  avatarPath      String?
+  passwordHash    String
+  role            UserRole             @default(USER)
+  isActive        Boolean              @default(true)
+  /// null = unlimited quota (used for SUPER_ADMIN)
+  quotaBytes      BigInt?
+  usedBytes       BigInt               @default(0)
+  totpSecretEnc   String?
+  totpEnabled     Boolean              @default(false)
+  locale          String               @default("tr")
+  themeId         String               @default("dark-glass")
+  discoveryPolicy ShareDiscoveryPolicy @default(CONTACTS_ONLY)
+  dashboardLayout Json?
+  enabledModules  String[]             @default([])
+  lastLoginAt     DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+
+  sessions         Session[]
+  createdGroups    Group[]       @relation("GroupCreator")
+  groupMemberships GroupMember[]
+  contactsOwned    Contact[]     @relation("ContactOwner")
+  contactsOf       Contact[]     @relation("ContactTarget")
+  folders          Folder[]
+  files            FileItem[]
+  createdVersions  FileVersion[]
+  sharesOwned      ShareAcl[]    @relation("ShareOwner")
+  sharesReceived   ShareAcl[]    @relation("ShareTargetUser")
+  publicLinks      PublicLink[]
+  comments           FileComment[]
+  photoAlbums        PhotoAlbum[]
+  videoWatchProgress VideoWatchProgress[]
+  musicPlaylists     MusicPlaylist[]
+  musicPlayHistory   MusicPlayHistory[]
+  ebookProgress      EbookProgress[]
+  smartFolderRules   SmartFolderRule[]
+  notes              NoteItem[]
+  calendarEvents     CalendarEvent[]
+  tasks              TaskItem[]
+  bookmarks          BookmarkItem[]
+  clipboardDrops     ClipboardDrop[]
+  createdChatRooms   ChatRoom[]        @relation("ChatRoomCreator")
+  chatMemberships    ChatMember[]
+  chatMessages       ChatMessage[]
+  vaultConfig        UserVaultConfig?
+  passwordEntries    PasswordVaultEntry[]
+  ocrEntries         FileOcrIndex[]
+  auditLogs          AuditLog[]
+
+  @@index([role])
+  @@index([isActive])
+  @@index([discoveryPolicy])
+  @@map("users")
+}
+
+model Session {
+  id               String    @id @default(uuid())
+  userId           String
+  refreshTokenHash String    @unique
+  userAgent        String?
+  ipAddress        String?
+  deviceName       String?
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@index([userId, revokedAt])
+  @@map("sessions")
+}
+
+model Group {
+  id          String   @id @default(uuid())
+  name        String
+  description String?
+  createdById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  createdBy User          @relation("GroupCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  members   GroupMember[]
+  shareAcls ShareAcl[]
+
+  @@index([createdById])
+  @@index([name])
+  @@map("groups")
+}
+
+model GroupMember {
+  id        String   @id @default(uuid())
+  userId    String
+  groupId   String
+  role      String   @default("MEMBER")
+  createdAt DateTime @default(now())
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  group Group @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([userId])
+  @@index([groupId])
+  @@map("group_members")
+}
+
+model Contact {
+  id            String        @id @default(uuid())
+  ownerId       String
+  contactUserId String
+  status        ContactStatus @default(PENDING)
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  owner       User @relation("ContactOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  contactUser User @relation("ContactTarget", fields: [contactUserId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, contactUserId])
+  @@index([ownerId, status])
+  @@index([contactUserId, status])
+  @@map("contacts")
+}
+
+// ============================================================================
+// STORAGE POOLS, FOLDERS, FILES & VERSIONING
+// ============================================================================
+
+model StoragePool {
+  id              String          @id @default(uuid())
+  name            String
+  slug            String          @unique
+  type            StoragePoolType @default(DEFAULT)
+  mountPath       String
+  markerFile      String          @default(".fmkal-pool-marker")
+  isDefault       Boolean         @default(false)
+  isReadOnly      Boolean         @default(false)
+  isActive        Boolean         @default(true)
+  assignedModules String[]        @default([])
+  totalBytes      BigInt?
+  freeBytes       BigInt?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  folders        Folder[]
+  files          FileItem[]
+
+  @@index([type])
+  @@index([isActive, isDefault])
+  @@map("storage_pools")
+}
+
+model Folder {
+  id            String    @id @default(uuid())
+  ownerId       String
+  storagePoolId String
+  parentId      String?
+  name          String
+  relativePath  String
+  colorHex      String?
+  icon          String?
+  isFavorite    Boolean   @default(false)
+  isTrashed     Boolean   @default(false)
+  trashedAt     DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  owner       User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  storagePool StoragePool  @relation(fields: [storagePoolId], references: [id], onDelete: Restrict)
+  parent      Folder?      @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: Cascade)
+  children    Folder[]     @relation("FolderHierarchy")
+  files       FileItem[]
+  shareAcls   ShareAcl[]
+  publicLinks      PublicLink[]
+  comments         FileComment[]
+  smartFolderRules SmartFolderRule[]
+
+  @@unique([ownerId, storagePoolId, relativePath])
+  @@index([ownerId, parentId, isTrashed])
+  @@index([ownerId, isFavorite])
+  @@index([ownerId, isTrashed, trashedAt])
+  @@index([storagePoolId])
+  @@index([name])
+  @@map("folders")
+}
+
+model FileItem {
+  id            String    @id @default(uuid())
+  ownerId       String
+  storagePoolId String
+  folderId      String?
+  name          String
+  relativePath  String
+  mimeType      String
+  sizeBytes     BigInt
+  sha256Hash    String?
+  tags          String[]  @default([])
+  isFavorite    Boolean   @default(false)
+  isTrashed     Boolean   @default(false)
+  trashedAt     DateTime?
+  isVaultItem   Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  owner       User          @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  storagePool StoragePool   @relation(fields: [storagePoolId], references: [id], onDelete: Restrict)
+  folder      Folder?       @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  versions    FileVersion[]
+  shareAcls   ShareAcl[]
+  publicLinks   PublicLink[]
+  comments      FileComment[]
+  photoMetadata      PhotoMetadata?
+  albumItems         PhotoAlbumItem[]
+  videoMetadata      VideoMetadata?
+  videoWatchProgress VideoWatchProgress[]
+  musicMetadata      MusicMetadata?
+  musicPlaylistItems MusicPlaylistItem[]
+  musicPlayHistory   MusicPlayHistory[]
+  ebookProgress      EbookProgress[]
+  chatMessages       ChatMessage[]
+  ocrIndex           FileOcrIndex?
+
+  @@unique([ownerId, storagePoolId, relativePath])
+  @@index([ownerId, folderId, isTrashed])
+  @@index([ownerId, isFavorite])
+  @@index([ownerId, isTrashed, trashedAt])
+  @@index([ownerId, isVaultItem])
+  @@index([storagePoolId])
+  @@index([sha256Hash])
+  @@index([mimeType])
+  @@index([name])
+  @@map("file_items")
+}
+
+model FileVersion {
+  id            String   @id @default(uuid())
+  fileId        String
+  versionNumber Int
+  storagePath   String
+  sizeBytes     BigInt
+  sha256Hash    String?
+  createdById   String
+  createdAt     DateTime @default(now())
+
+  file      FileItem @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  createdBy User     @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@unique([fileId, versionNumber])
+  @@index([fileId, createdAt])
+  @@index([createdById])
+  @@index([sha256Hash])
+  @@map("file_versions")
+}
+
+// ============================================================================
+// SHARING (OWNERSHIP-BASED ACL & PUBLIC LINKS / FILE DROP)
+// ============================================================================
+
+model ShareAcl {
+  id            String          @id @default(uuid())
+  ownerId       String
+  folderId      String?
+  fileId        String?
+  targetUserId  String?
+  targetGroupId String?
+  permissions   AclPermission[]
+  createdAt     DateTime        @default(now())
+
+  owner       User      @relation("ShareOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  folder      Folder?   @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  file        FileItem? @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  targetUser  User?     @relation("ShareTargetUser", fields: [targetUserId], references: [id], onDelete: Cascade)
+  targetGroup Group?    @relation(fields: [targetGroupId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@index([folderId])
+  @@index([fileId])
+  @@index([targetUserId])
+  @@index([targetGroupId])
+  @@index([targetUserId, folderId])
+  @@index([targetUserId, fileId])
+  @@map("share_acls")
+}
+
+model PublicLink {
+  id            String    @id @default(uuid())
+  token         String    @unique
+  createdById   String
+  folderId      String?
+  fileId        String?
+  passwordHash  String?
+  expiresAt     DateTime?
+  allowDownload Boolean   @default(true)
+  isFileDrop    Boolean   @default(false)
+  isActive      Boolean   @default(true)
+  accessCount   Int       @default(0)
+  createdAt     DateTime  @default(now())
+
+  createdBy User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  folder    Folder?   @relation(fields: [folderId], references: [id], onDelete: Cascade)
+  file      FileItem? @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([createdById])
+  @@index([folderId])
+  @@index([fileId])
+  @@index([isActive, expiresAt])
+  @@map("public_links")
+}
+
+model FileComment {
+  id        String   @id @default(uuid()) @db.Uuid
+  authorId  String   @map("author_id")
+  fileId    String?  @map("file_id")
+  folderId  String?  @map("folder_id")
+  content   String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  author User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  file   FileItem? @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  folder Folder?   @relation(fields: [folderId], references: [id], onDelete: Cascade)
+
+  @@index([fileId, createdAt])
+  @@index([folderId, createdAt])
+  @@index([authorId])
+  @@map("file_comments")
+}
+
+// ============================================================================
+// SYSTEM CONFIGURATION, SMTP (SUPER ADMIN ONLY) & AUDIT LOGS
+// ============================================================================
+
+model SystemConfig {
+  id                     String    @id @default("default")
+  initialized            Boolean   @default(false)
+  setupTokenHash         String?
+  superAdminApprovalHash String?
+  maintenanceMode        Boolean   @default(false)
+  siteName               String    @default("FMKAL Cloud")
+  demoResetIntervalMin   Int       @default(60)
+  demoLastResetAt        DateTime?
+  updatedAt              DateTime  @updatedAt
+
+  @@map("system_config")
+}
+
+/// Accessible and editable exclusively by SUPER_ADMIN.
+model SmtpConfig {
+  id          String   @id @default("default")
+  host        String   @default("")
+  port        Int      @default(587)
+  secure      Boolean  @default(false)
+  username    String   @default("")
+  passwordEnc String   @default("")
+  fromEmail   String   @default("")
+  fromName    String   @default("FMKAL Cloud")
+  isEnabled   Boolean  @default(false)
+  updatedAt   DateTime @updatedAt
+
+  @@map("smtp_config")
+}
+
+model AuditLog {
+  id                  String   @id @default(uuid())
+  actorId             String?
+  action              String
+  targetType          String?
+  targetId            String?
+  ipAddress           String?
+  userAgent           String?
+  approvedByMasterPin Boolean  @default(false)
+  metadata            Json?
+  createdAt           DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([targetType, targetId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ============================================================================
+// PHOTOS, METADATA & ALBUMS
+// ============================================================================
+
+model PhotoMetadata {
+  id           String    @id @default(uuid())
+  fileId       String    @unique @map("file_id")
+  width        Int?
+  height       Int?
+  takenAt      DateTime? @map("taken_at")
+  cameraMake   String?   @map("camera_make")
+  cameraModel  String?   @map("camera_model")
+  lens         String?
+  iso          Int?
+  aperture     String?
+  shutterSpeed String?   @map("shutter_speed")
+  latitude     Float?
+  longitude    Float?
+  thumbSmPath  String?   @map("thumb_sm_path")
+  thumbMdPath  String?   @map("thumb_md_path")
+  processedAt  DateTime  @default(now()) @map("processed_at")
+
+  file FileItem @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([takenAt])
+  @@index([latitude, longitude])
+  @@map("photo_metadata")
+}
+
+model PhotoAlbum {
+  id          String   @id @default(uuid())
+  ownerId     String   @map("owner_id")
+  name        String
+  description String?
+  coverFileId String?  @map("cover_file_id")
+  isShared    Boolean  @default(false) @map("is_shared")
+  shareToken  String?  @unique @map("share_token")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  owner User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  items PhotoAlbumItem[]
+
+  @@index([ownerId])
+  @@map("photo_albums")
+}
+
+model PhotoAlbumItem {
+  id      String   @id @default(uuid())
+  albumId String   @map("album_id")
+  fileId  String   @map("file_id")
+  addedAt DateTime @default(now()) @map("added_at")
+
+  album PhotoAlbum @relation(fields: [albumId], references: [id], onDelete: Cascade)
+  file  FileItem   @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([albumId, fileId])
+  @@index([fileId])
+  @@map("photo_album_items")
+}
+
+// ============================================================================
+// VIDEO CENTER (METADATA & WATCH PROGRESS)
+// ============================================================================
+
+model VideoMetadata {
+  id          String   @id @default(uuid())
+  fileId      String   @unique @map("file_id")
+  durationSec Float?   @map("duration_sec")
+  width       Int?
+  height      Int?
+  videoCodec  String?  @map("video_codec")
+  audioCodec  String?  @map("audio_codec")
+  bitrate     Int?
+  posterPath  String?  @map("poster_path")
+  hlsReady    Boolean  @default(false) @map("hls_ready")
+  hlsDirPath  String?  @map("hls_dir_path")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  file FileItem @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@map("video_metadata")
+}
+
+model VideoWatchProgress {
+  id            String   @id @default(uuid())
+  userId        String   @map("user_id")
+  fileId        String   @map("file_id")
+  positionSec   Float    @default(0) @map("position_sec")
+  durationSec   Float    @default(0) @map("duration_sec")
+  completed     Boolean  @default(false)
+  lastWatchedAt DateTime @default(now()) @map("last_watched_at")
+
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  file FileItem @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, fileId])
+  @@index([userId, lastWatchedAt])
+  @@index([fileId])
+  @@map("video_watch_progress")
+}
+
+// ============================================================================
+// MUSIC PLAYER (METADATA, PLAYLISTS & PLAY HISTORY)
+// ============================================================================
+
+model MusicMetadata {
+  id          String   @id @default(uuid())
+  fileId      String   @unique @map("file_id")
+  title       String?
+  artist      String?
+  album       String?
+  genre       String?
+  trackNumber Int?     @map("track_number")
+  year        Int?
+  durationSec Float?   @map("duration_sec")
+  coverPath   String?  @map("cover_path")
+  processedAt DateTime @default(now()) @map("processed_at")
+
+  file FileItem @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([artist])
+  @@index([album])
+  @@map("music_metadata")
+}
+
+model MusicPlaylist {
+  id          String   @id @default(uuid())
+  ownerId     String   @map("owner_id")
+  name        String
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  owner User                @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  items MusicPlaylistItem[]
+
+  @@index([ownerId])
+  @@map("music_playlists")
+}
+
+model MusicPlaylistItem {
+  id         String   @id @default(uuid())
+  playlistId String   @map("playlist_id")
+  fileId     String   @map("file_id")
+  position   Int      @default(0)
+  addedAt    DateTime @default(now()) @map("added_at")
+
+  playlist MusicPlaylist @relation(fields: [playlistId], references: [id], onDelete: Cascade)
+  file     FileItem      @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([playlistId, fileId])
+  @@index([playlistId, position])
+  @@index([fileId])
+  @@map("music_playlist_items")
+}
+
+model MusicPlayHistory {
+  id       String   @id @default(uuid())
+  userId   String   @map("user_id")
+  fileId   String   @map("file_id")
+  playedAt DateTime @default(now()) @map("played_at")
+
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  file FileItem @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@index([userId, playedAt])
+  @@index([fileId])
+  @@map("music_play_history")
+}
+
+// ============================================================================
+// E-BOOK READER (READING PROGRESS)
+// ============================================================================
+
+model EbookProgress {
+  id              String   @id @default(uuid())
+  userId          String   @map("user_id")
+  fileId          String   @map("file_id")
+  format          String
+  category        String   @default("ebook")
+  language        String?
+  currentPage     Int      @default(1) @map("current_page")
+  totalPages      Int      @default(1) @map("total_pages")
+  cfiLocation     String?  @map("cfi_location")
+  percentComplete Float    @default(0) @map("percent_complete")
+  lastReadAt      DateTime @default(now()) @map("last_read_at")
+
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  file FileItem @relation(fields: [fileId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, fileId])
+  @@index([userId, lastReadAt])
+  @@index([fileId])
+  @@map("ebook_progress")
+}
+
+// ============================================================================
+// DOCUMENT CENTER & SMART FOLDER RULES
+// ============================================================================
+
+model SmartFolderRule {
+  id             String   @id @default(uuid())
+  ownerId        String   @map("owner_id")
+  name           String
+  isActive       Boolean  @default(true) @map("is_active")
+  matchField     String   @map("match_field")
+  matchOperator  String   @map("match_operator")
+  matchValue     String   @map("match_value")
+  addTags        String[] @default([]) @map("add_tags")
+  targetFolderId String?  @map("target_folder_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  owner        User    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  targetFolder Folder? @relation(fields: [targetFolderId], references: [id], onDelete: SetNull)
+
+  @@index([ownerId, isActive])
+  @@index([targetFolderId])
+  @@map("smart_folder_rules")
+}
+
+// ============================================================================
+// PRODUCTIVITY SUITE (NOTES, CALENDAR, TASKS, BOOKMARKS, CLIPBOARD)
+// ============================================================================
+
+model NoteItem {
+  id         String   @id @default(uuid())
+  ownerId    String   @map("owner_id")
+  title      String
+  content    String   @default("")
+  folderName String?  @map("folder_name")
+  tags       String[] @default([])
+  isPinned   Boolean  @default(false) @map("is_pinned")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, updatedAt])
+  @@map("notes")
+}
+
+model CalendarEvent {
+  id          String   @id @default(uuid())
+  ownerId     String   @map("owner_id")
+  title       String
+  description String?
+  startAt     DateTime @map("start_at")
+  endAt       DateTime @map("end_at")
+  allDay      Boolean  @default(false) @map("all_day")
+  colorToken  String   @default("cyan") @map("color_token")
+  recurrence  String   @default("NONE")
+  reminderMin Int?     @map("reminder_min")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, startAt])
+  @@map("calendar_events")
+}
+
+model TaskItem {
+  id          String    @id @default(uuid())
+  ownerId     String    @map("owner_id")
+  title       String
+  description String?
+  status      String    @default("TODO")
+  priority    String    @default("MEDIUM")
+  dueAt       DateTime? @map("due_at")
+  position    Int       @default(0)
+  tags        String[]  @default([])
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, status, position])
+  @@map("tasks")
+}
+
+model BookmarkItem {
+  id          String   @id @default(uuid())
+  ownerId     String   @map("owner_id")
+  title       String
+  url         String
+  folderName  String?  @map("folder_name")
+  tags        String[] @default([])
+  description String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, createdAt])
+  @@map("bookmarks")
+}
+
+model ClipboardDrop {
+  id          String   @id @default(uuid())
+  ownerId     String   @map("owner_id")
+  content     String
+  kind        String   @default("TEXT")
+  deviceLabel String?  @map("device_label")
+  isPinned    Boolean  @default(false) @map("is_pinned")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, createdAt])
+  @@map("clipboard_drops")
+}
+
+// ============================================================================
+// INTERNAL CHAT (ROOMS, MEMBERS & MESSAGES)
+// ============================================================================
+
+model ChatRoom {
+  id          String   @id @default(uuid())
+  name        String?
+  isGroup     Boolean  @default(false) @map("is_group")
+  createdById String   @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  createdBy User          @relation("ChatRoomCreator", fields: [createdById], references: [id], onDelete: Cascade)
+  members   ChatMember[]
+  messages  ChatMessage[]
+
+  @@index([createdById])
+  @@map("chat_rooms")
+}
+
+model ChatMember {
+  id       String   @id @default(uuid())
+  roomId   String   @map("room_id")
+  userId   String   @map("user_id")
+  joinedAt DateTime @default(now()) @map("joined_at")
+
+  room ChatRoom @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([roomId, userId])
+  @@index([userId])
+  @@map("chat_members")
+}
+
+model ChatMessage {
+  id             String   @id @default(uuid())
+  roomId         String   @map("room_id")
+  senderId       String   @map("sender_id")
+  content        String
+  attachedFileId String?  @map("attached_file_id")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  room         ChatRoom  @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  sender       User      @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  attachedFile FileItem? @relation(fields: [attachedFileId], references: [id], onDelete: SetNull)
+
+  @@index([roomId, createdAt])
+  @@index([senderId])
+  @@index([attachedFileId])
+  @@map("chat_messages")
+}
+
+// ============================================================================
+// PRIVATE VAULT, PASSWORD VAULT & OCR SMART SEARCH
+// ============================================================================
+
+model UserVaultConfig {
+  id        String   @id @default(uuid())
+  userId    String   @unique @map("user_id")
+  pinHash   String   @map("pin_hash")
+  keySalt   String   @map("key_salt")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_vault_configs")
+}
+
+model PasswordVaultEntry {
+  id          String   @id @default(uuid())
+  ownerId     String   @map("owner_id")
+  title       String
+  url         String?
+  usernameEnc String   @map("username_enc")
+  passwordEnc String   @map("password_enc")
+  notesEnc    String?  @map("notes_enc")
+  category    String   @default("general")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, category])
+  @@index([ownerId, updatedAt])
+  @@map("password_vault_entries")
+}
+
+model FileOcrIndex {
+  id            String   @id @default(uuid())
+  fileId        String   @unique @map("file_id")
+  ownerId       String   @map("owner_id")
+  extractedText String   @map("extracted_text")
+  language      String?
+  indexedAt     DateTime @default(now()) @map("indexed_at")
+
+  file  FileItem @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  owner User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId])
+  @@map("file_ocr_index")
+}
+
+// ============================================================================
+// SYSTEM ADMINISTRATION, BACKUPS & RETENTION POLICIES
+// ============================================================================
+
+model BackupJobLog {
+  id               String    @id @default(uuid())
+  trigger          String
+  status           String
+  targetPath       String    @map("target_path")
+  dbDumpSizeBytes  BigInt?   @map("db_dump_size_bytes")
+  filesBackupBytes BigInt?   @map("files_backup_bytes")
+  errorMessage     String?   @map("error_message")
+  startedAt        DateTime  @default(now()) @map("started_at")
+  finishedAt       DateTime? @map("finished_at")
+
+  @@index([startedAt])
+  @@map("backup_job_logs")
+}
+
+model RetentionPolicy {
+  id                  String    @id @default("default")
+  trashRetentionDays  Int       @default(30) @map("trash_retention_days")
+  maxFileVersions     Int       @default(10) @map("max_file_versions")
+  backupEnabled       Boolean   @default(true) @map("backup_enabled")
+  backupIntervalHours Int       @default(24) @map("backup_interval_hours")
+  backupTargetSubdir  String    @default(".backups") @map("backup_target_subdir")
+  lastCleanupAt       DateTime? @map("last_cleanup_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  @@map("retention_policies")
+}

@@ -1,0 +1,23 @@
+{
+  "name": "fmkal-cloud",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace=@fmkal/api run start:dev",
+    "dev:web": "npm --workspace=@fmkal/web run dev",
+    "build:shared": "npm --workspace=@fmkal/shared run build",
+    "build:api": "npm --workspace=@fmkal/api run build",
+    "build:web": "npm --workspace=@fmkal/web run build",
+    "build": "npm run build:shared && npm run build:api && npm run build:web",
+    "typecheck": "npm --workspace=@fmkal/shared run typecheck && npm --workspace=@fmkal/api run typecheck && npm --workspace=@fmkal/web run typecheck",
+    "prisma:generate": "npm --workspace=@fmkal/api run prisma:generate",
+    "prisma:migrate": "npm --workspace=@fmkal/api run prisma:migrate"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
