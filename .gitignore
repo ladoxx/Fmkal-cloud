@@ -10,5 +10,5 @@ Thumbs.db
 coverage/
 .turbo/
 apps/api/prisma/dev.db
-storage/
-tmp/
+/storage/
+/tmp/
