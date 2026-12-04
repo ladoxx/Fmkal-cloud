@@ -36,6 +36,7 @@ enum ShareDiscoveryPolicy {
 
 enum StoragePoolType {
   DEFAULT
+  LOCAL_FOLDER
   EXTERNAL_SSD
   MEDIA_HDD
   BACKUP

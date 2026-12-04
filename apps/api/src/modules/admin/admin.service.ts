@@ -20,6 +20,8 @@ import {
   type StoragePoolInfo,
 } from '@fmkal/shared';
 import type { User } from '@prisma/client';
+import * as fsp from 'fs/promises';
+import * as path from 'path';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { CryptoService } from '../security/crypto.service';
@@ -473,6 +475,22 @@ export class AdminService {
         code: 'INVALID_MARKER_FILE',
         messageKey: 'errors.invalidInput',
       });
+    }
+
+    // For local PC folders (LOCAL_FOLDER / DEFAULT), auto-create folder and marker file if writable
+    if (
+      dto.type === StoragePoolType.LOCAL_FOLDER ||
+      dto.type === StoragePoolType.DEFAULT
+    ) {
+      try {
+        await fsp.mkdir(mountPath, { recursive: true });
+        const markerPath = path.join(mountPath, markerFile);
+        if (!(await this.storageEngine.pathExists(markerPath))) {
+          await fsp.writeFile(markerPath, '');
+        }
+      } catch {
+        // Leave mounted=false if path is not writable inside container
+      }
     }
 
     const pool = await this.prisma.$transaction(async (tx) => {

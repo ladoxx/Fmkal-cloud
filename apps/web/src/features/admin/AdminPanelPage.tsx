@@ -1135,16 +1135,31 @@ export function AdminPanelPage() {
                   }
                   className="rounded-xl px-3 py-2 text-sm bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] text-[var(--fmkal-text-primary)]"
                 >
-                  {Object.values(StoragePoolType).map((st) => (
-                    <option key={st} value={st}>
-                      {st}
-                    </option>
-                  ))}
+                  {Object.values(StoragePoolType).map((st) => {
+                    const labels: Record<StoragePoolType, string> = {
+                      [StoragePoolType.LOCAL_FOLDER]: 'Yerel Klasör (PC)',
+                      [StoragePoolType.EXTERNAL_SSD]: 'Harici SSD',
+                      [StoragePoolType.MEDIA_HDD]: 'Medya HDD',
+                      [StoragePoolType.BACKUP]: 'Yedekleme Diski',
+                      [StoragePoolType.DEFAULT]: 'Varsayılan Depolama',
+                      [StoragePoolType.DEMO_SANDBOX]: 'Demo Sandbox',
+                    };
+                    return (
+                      <option key={st} value={st}>
+                        {labels[st] ?? st}
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
               <GlassInput
                 size="sm"
                 label={t('admin.mountPath')}
+                placeholder={
+                  poolType === StoragePoolType.LOCAL_FOLDER
+                    ? '/home/mert/fmkal-cloud'
+                    : '/mnt/fmkal-storage'
+                }
                 value={poolMountPath}
                 onChange={(e) => setPoolMountPath(e.target.value)}
                 required
@@ -1340,6 +1355,8 @@ export function AdminPanelPage() {
                   size="sm"
                   type="password"
                   label={t('admin.demoPasswordLabel')}
+                  placeholder="En az 8 karakter"
+                  minLength={8}
                   value={demoPassword}
                   onChange={(e) => setDemoPassword(e.target.value)}
                   required

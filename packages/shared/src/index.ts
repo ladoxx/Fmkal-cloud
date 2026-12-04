@@ -20,6 +20,7 @@ export enum ShareDiscoveryPolicy {
 
 export enum StoragePoolType {
   DEFAULT = 'DEFAULT',
+  LOCAL_FOLDER = 'LOCAL_FOLDER',
   EXTERNAL_SSD = 'EXTERNAL_SSD',
   MEDIA_HDD = 'MEDIA_HDD',
   BACKUP = 'BACKUP',

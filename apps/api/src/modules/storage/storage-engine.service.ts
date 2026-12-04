@@ -115,6 +115,12 @@ export class StorageEngineService {
       }
 
       const markerFile = demoPool.markerFile || DEFAULT_MARKER_FILE;
+      // Isolated demo tmpfs is always ephemeral; ensure directory & mount marker exist automatically
+      await fsp.mkdir(demoRoot, { recursive: true }).catch(() => undefined);
+      const demoMarkerPath = path.join(demoRoot, markerFile);
+      if (!(await this.pathExists(demoMarkerPath))) {
+        await fsp.writeFile(demoMarkerPath, '').catch(() => undefined);
+      }
       await this.assertMountReady(demoRoot, markerFile);
 
       if (requireWritable && demoPool.isReadOnly) {

@@ -125,6 +125,8 @@ services:
     volumes:
       # Kalıcı Docker volume (Coolify tek tık kurulum uyumlu, 1001:1001 sahiplik otomatik)
       - fmkal_main_storage:/mnt/fmkal/main
+      # PC üzerindeki yerel klasör (ör. /home/mert/fmkal-cloud) — Admin Panelinden Yerel Klasör (PC) olarak eklenebilir
+      - ${FMKAL_LOCAL_STORAGE_PATH:-/home/mert/fmkal-cloud}:${FMKAL_LOCAL_STORAGE_PATH:-/home/mert/fmkal-cloud}
     tmpfs:
       # Demo 5 Katmanlı Sandbox: 2 GB tavan, çalıştırma/SUID/aygıt engelli izole alan
       - /mnt/fmkal/demo:rw,noexec,nosuid,nodev,size=2g,uid=1001,gid=1001
