@@ -128,6 +128,7 @@
   },
   "auth": {
     "loginTitle": "Sign in to FMKAL Cloud",
+    "rememberMe": "Remember me",
     "loginSubtitle": "Enter your credentials to access your private cloud.",
     "identifierLabel": "Username or Email",
     "identifierPlaceholder": "username or name@domain.com",

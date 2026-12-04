@@ -33,6 +33,16 @@ import type { SupportedLocale } from '../../i18n';
 import { isApiError } from '../../lib/apiClient';
 import { useAuth } from '../../stores/authStore';
 
+const REMEMBERED_IDENTIFIER_KEY = 'fmkal.remembered_identifier';
+
+function readRememberedIdentifier(): string {
+  try {
+    return window.localStorage.getItem(REMEMBERED_IDENTIFIER_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 export function LoginPage() {
   const { t, i18n } = useTranslation();
   const { login, verify2fa } = useAuth();
@@ -40,7 +50,12 @@ export function LoginPage() {
   const [theme, setTheme] = useState<ThemeId>(() => getStoredTheme());
   const [locale, setLocale] = useState<SupportedLocale>(() => getAppLocale());
 
-  const [identifier, setIdentifier] = useState<string>('');
+  const [identifier, setIdentifier] = useState<string>(() =>
+    readRememberedIdentifier(),
+  );
+  const [rememberMe, setRememberMe] = useState<boolean>(
+    () => readRememberedIdentifier().length > 0,
+  );
   const [password, setPassword] = useState<string>('');
   const [showPassword, setShowPassword] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -97,6 +112,20 @@ export function LoginPage() {
         identifier: trimmedIdentifier,
         password,
       });
+
+      // Only store non-sensitive username/email when "Remember me" is enabled (never password or tokens)
+      try {
+        if (rememberMe) {
+          window.localStorage.setItem(
+            REMEMBERED_IDENTIFIER_KEY,
+            trimmedIdentifier,
+          );
+        } else {
+          window.localStorage.removeItem(REMEMBERED_IDENTIFIER_KEY);
+        }
+      } catch {
+        // Ignore storage quota / privacy mode errors
+      }
 
       if (response.requires2fa && response.challengeToken) {
         setChallengeToken(response.challengeToken);
@@ -262,7 +291,30 @@ export function LoginPage() {
                 }
               />
 
-              <div className="pt-2">
+              <label className="flex items-center gap-2.5 text-sm text-[var(--fmkal-text-secondary)] select-none cursor-pointer w-fit">
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setRememberMe(checked);
+                    if (!checked) {
+                      try {
+                        window.localStorage.removeItem(
+                          REMEMBERED_IDENTIFIER_KEY,
+                        );
+                      } catch {
+                        // ignore
+                      }
+                    }
+                  }}
+                  disabled={isSubmitting}
+                  className="h-4 w-4 rounded accent-[var(--fmkal-accent-emerald)] cursor-pointer"
+                />
+                <span>{t('auth.rememberMe')}</span>
+              </label>
+
+              <div className="pt-1">
                 <GlassButton
                   type="submit"
                   variant="primary"

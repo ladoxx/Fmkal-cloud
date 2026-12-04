@@ -128,6 +128,7 @@
   },
   "auth": {
     "loginTitle": "FMKAL Cloud'a Giriş Yap",
+    "rememberMe": "Beni hatırla",
     "loginSubtitle": "Kişisel bulut alanınıza erişmek için hesap bilgilerinizi girin.",
     "identifierLabel": "Kullanıcı Adı veya E-posta",
     "identifierPlaceholder": "kullaniciadi veya ad@alanadi.com",

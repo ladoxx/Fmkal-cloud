@@ -128,6 +128,7 @@
   },
   "auth": {
     "loginTitle": "FMKAL Cloud 로그인",
+    "rememberMe": "아이디 기억하기",
     "loginSubtitle": "프라이빗 클라우드에 액세스하려면 계정 정보를 입력하세요.",
     "identifierLabel": "사용자 이름 또는 이메일",
     "identifierPlaceholder": "사용자 이름 또는 name@domain.com",
