@@ -1,8 +1,9 @@
-# FMKAL Cloud v2 (`v2.0.1.0`)
+# FMKAL Cloud v2 (`v2.0.2.4`)
 
-**FMKAL Cloud v2**, bilgisayarlarınızı, ev sunucularınızı, harici disklerinizi ve Raspberry Pi cihazlarınızı tek bir güvenli, dağıtık kişisel buluta dönüştüren **çok cihazlı kişisel bulut platformudur**.
+**FMKAL Cloud v2**, kullanıcıların kendi bilgisayarlarını, ev sunucularını, harici disklerini ve Raspberry Pi cihazlarını tek bir güvenli, dağıtık kişisel buluta dönüştüren **çok cihazlı kişisel bulut platformudur**. Dosyalar sunucu diskine yazılmaz — %100 kullanıcının kendi cihazında kalır.
 
-> **Sürüm & Geri Dönüş (Rollback) Notu:** Klasik tek sunuculu **FMKAL Cloud v1** mimarisi `v1` dalında (branch) ve **`v1.0.0.0`** etiketiyle (tag) korunmaktadır. Gerekirse tek komutla geri dönebilirsiniz: `git checkout v1` veya `git checkout v1.0.0.0`.
+> **Sürüm & Geri Dönüş (Rollback) Notu:** Klasik tek sunuculu **FMKAL Cloud v1** mimarisi `main` ve `v1` dallarında (`v1.0.0.0` etiketi) korunmaktadır. Gerekirse tek komutla geri dönebilirsiniz: `git checkout v1` veya `git checkout v1.0.0.0`.
+> **Coolify / Port Ayrımı:** `v1` varsayılan olarak `:9760`, `v2` ise `:9761` portu ve `fmkalcloud-v2-*` konteyner adlarıyla yan yana çakışmadan çalışır.
 
 ---
 
@@ -13,51 +14,89 @@ FMKAL Cloud v2, kontrol katmanını ve dosya depolama katmanını birbirinden ta
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
 │                    Control Plane (cloud.fmkal.com)                      │
-│  apps/web (Glassy React) · apps/api (NestJS) · PostgreSQL · Redis       │
+│  apps/web (Glassy React PWA) · apps/api (NestJS) · PostgreSQL · Redis   │
 │  • Kimlik doğrulama, cihaz eşleştirme, metadata önbelleği               │
 │  • Çevrimdışı işlem kuyruğu, klasör senkronizasyon orkestrasyonu        │
-│  • Genel cihaz paylaşım linkleri & WebRTC/STUN/TURN sinyalleşme         │
-└───────────────────────────────┬─────────────────────────────────────────┘
-                                │  P2P STUN/ICE  veya  E2E X25519/AES-256-GCM Relay + Coturn TURN
-        ┌───────────────────────┼───────────────────────┐
-        ▼                       ▼                       ▼
-┌────────────────┐     ┌─────────────────┐     ┌─────────────────┐
-│  Windows PC    │     │ Linux / RPi ARM │     │  macOS / Docker │
-│  fmkal-agent   │     │   fmkal-agent   │     │   fmkal-agent   │
-│  (Go Data Plane)     │ (Go Data Plane) │     │ (Go Data Plane) │
-└────────────────┘     └─────────────────┘     └─────────────────┘
+│  • Abonelik planları, Aile paylaşım alanı & Süper Admin kontrol merkezi │
+│  • WebDAV akış (stream) köprüsü & WebRTC/STUN/TURN sinyalleşme          │
+└───────────┬───────────────────────────┬───────────────────────────┬─────┘
+            │                           │                           │
+            ▼                           ▼                           ▼
+┌───────────────────────┐   ┌───────────────────────┐   ┌───────────────────────┐
+│ 1. Tarayıcı Klasörü   │   │ 2. Tailscale + WebDAV │   │ 3. FMKAL Go Agent     │
+│ (Kurulumsuz / PWA)    │   │ (Rclone / Funnel)     │   │ (Win/Mac/Linux/RPi)   │
+│ File System Access API│   │ HTTPS / Zero-Disk     │   │ P2P + E2E X25519 Relay│
+└───────────────────────┘   └───────────────────────┘   └───────────────────────┘
 ```
 
-- **Control Plane (`cloud.fmkal.com`):** NestJS API (`apps/api`), Glassy Web Arayüzü (`apps/web`), PostgreSQL ve Redis bileşenlerinden oluşur. Kullanıcı kimlik doğrulaması, tek kullanımlık cihaz eşleştirme, önbellekli dosya dizini, çevrimdışı işlem kuyruğu, senkronizasyon koordinasyonu ve sinyalleşmeyi yönetir.
-- **Data Plane (`apps/agent` — Go Storage Agent):** Harici bağımlılığı olmayan saf Go 1.22+ (`CGO_ENABLED=0`) ajanıdır.
-  - **Yerel Öncelikli İzin (Local-First Consent):** Yalnızca yerel `~/.fmkal-agent/config.json` dosyasında `add-folder` ile yetkilendirdiğiniz dizinlere erişir.
-  - **Sıkı Klasör İzolasyonu (`fsjail`):** `..` dizin çıkışı (path traversal) ve dışarıyı gösteren symlink kaçışlarını engeller.
-  - **Ed25519 Cihaz Kimliği:** Her cihaz eşleştirme sırasında kendi Ed25519 anahtar çiftini üretir; özel anahtar cihazdan asla çıkmaz.
-  - **Normal Okunabilir Dosyalar:** Dosyalarınız diskinizde şifrelenmemiş, standart dosya formatında kalır.
+- **Control Plane (`cloud.fmkal.com`):** NestJS API (`apps/api`), Glassy Web/PWA Arayüzü (`apps/web`), PostgreSQL 16 ve Redis 7 bileşenlerinden oluşur. Dosya içeriklerini kendi diskine kaydetmez; yalnızca metadata, kullanıcı/plan yetkileri ve şifreli aktarım orkestrasyonunu yönetir.
+- **Data Plane (Kullanıcı PC Depolaması):** Kullanıcılar teknik seviyelerine ve güvenlik tercihlerine göre **3 farklı bağlantı yönteminden** dilediklerini seçebilir; dosyalar kendi disklerinde standart, şifrelenmemiş ve her zaman erişilebilir formatta kalır.
 
 ---
 
-## 2. Üç Depolama Modu
+## 2. Üç Farklı PC Depolama Bağlantı Yöntemi
 
-Her bağlı cihaz, **Cihazlarım (`My Devices`)** panelinden anlık olarak üç moddan birine geçirilebilir:
+**Cihazlarım (`My Devices`)** sayfasında her yöntem için adım adım görsel kurulum rehberi (`ConnectionGuidesPanel`) bulunur:
 
-1. **Device Storage (`DEVICE_ONLY` — Yalnızca Cihaz):** Dosyalar yalnızca o cihazda tutulur. Web panelinden doğrudan cihaza göz atabilir, dosya yükleyebilir, indirebilir, yeniden adlandırabilir ve silebilirsiniz.
-2. **Distributed Storage Pool (`DISTRIBUTED` — Dağıtık Depolama Havuzu):** Tüm bağlı cihazlarınızdaki klasörler **Tüm Cihazlar (Birleşik Havuz)** görünümünde tek bir bulut havuzu olarak birleştirilir. Otomatik yerleştirme politikası (en fazla boş alana sahip çevrimiçi yazılabilir cihaz) veya manuel hedef seçimi ile yükleme yapılır.
-3. **Folder Sync (`SYNC` — Klasör Senkronizasyonu):** Birden fazla cihazdaki klasörleri senkronizasyon gruplarıyla **Çift Yönlü (`Bidirectional`)**, **Sadece Gönder (`Send Only`)** veya **Sadece Al (`Receive Only`)** olarak eşitler. Çakışma politikaları: **İkisini de Koru (`Keep Both`)** veya **En Yeni Kazansın (`Newest Wins`)**.
-
----
-
-## 3. Güvenlik, Dayanıklılık ve Aktarım Özellikleri
-
-- **Çevrimdışı İşlem Kuyruğu & Çakışma Koruması (Offline Operations Queue):** Cihaz çevrimdışıyken önbellekteki dosya listesi görüntülenmeye devam eder; yazılabilir klasörlerde oluşturulan `mkdir`, `move/rename` ve `delete` işlemleri güvenle kuyruğa alınır. Cihaz tekrar bağlandığında otomatik uygulanır ve çakışmalar (`targetMissingOnDevice`, `targetModifiedOnDevice`, `destinationAlreadyExists`, `authorizationRevoked`) raporlanır.
-- **P2P STUN/ICE + Zero-Knowledge E2E Relay + Coturn TURN:** Doğrudan P2P bağlantı için STUN/ICE keşfi yapılır. NAT arkasındaki cihazlarda **Coturn TURN** (`infra/coturn/turnserver.conf`) ve **Zero-Knowledge X25519 + AES-256-GCM** uçtan uca şifreli (E2E) relay devreye girer — kontrol sunucusu aktarılan dosya içeriğini okuyamaz.
-- **Medya Önizleme & Genel Cihaz Paylaşım Linkleri:** Uzak cihazlardaki görsel, video, ses, PDF ve metin dosyaları tarayıcıda doğrudan önizlenebilir. Tek tıkla parola korumalı, süreli (`24 saat` / `7 gün` / `30 gün` / `Süresiz`) ve indirme limitli genel paylaşım linkleri (`/s/device/...`) oluşturulabilir.
-- **Glassy UI, 3 Dil & Çift Tema:** Koyu Glassy ve Açık Glassy temaları, yerleşik **Türkçe (`tr`)**, **İngilizce (`en`)** ve **Korece (`ko`)** dil paketleri.
-- **Private Vault, Password Vault, 2FA & İzole Demo Sandbox:** AES-256-GCM şifreli özel kasa, Süper Admin Değişiklik Onay Şifresi (Master PIN), 2FA, SMTP şablonları, 5 katmanlı izole Demo Sandbox ve klasik sunucu depolama modülleri (Fotoğraflar, Video Merkezi, Müzik, E-Kitaplar, Belgeler, Üretkenlik, Sohbet) tam uyumlu biçimde dahildir.
+1. **Kurulumsuz Tarayıcı Klasörü + PWA (`Browser Local Folder`):**
+   - Hiçbir program kurmadan Chrome / Edge / Brave üzerinden **File System Access API** ile bilgisayardan doğrudan klasör bağlar; klasör tanıtıcılarını (handle) IndexedDB'de saklar ve PWA (`manifest.json`) olarak masaüstüne kurulabilir.
+   - HTTP veya desteklenmeyen tarayıcılarda otomatik salt-okunur (`webkitdirectory`) yedek modu ve sistem klasörleri (`C:\`, Masaüstü, İndirilenler) için açıklayıcı güvenlik uyarıları içerir.
+2. **Tailscale Funnel + WebDAV / Rclone Bağlayıcısı (`Tailscale + WebDAV`):**
+   - Kendi bilgisayarınızda açık kaynaklı **Rclone (`rclone serve webdav`)** + **Tailscale Funnel** çalıştırarak üçüncü parti özel ajan kurmadan uzak klasörlerinizi bağlar.
+   - SSRF korumalı (`webdav-connector.service.ts`), AES-256-GCM ile şifreli kimlik bilgisi saklayan ve dosyaları sunucu diskine yazmadan doğrudan akışla (streaming) aktaran köprü kullanır.
+3. **FMKAL Go Storage Agent / Docker (`apps/agent`):**
+   - Harici bağımlılığı olmayan saf Go 1.22+ (`CGO_ENABLED=0`) ajanıdır.
+   - **Yerel Öncelikli İzin (`add-folder`)**, **Sıkı Klasör İzolasyonu (`fsjail`)**, **Ed25519 Cihaz Kimliği** ve **P2P STUN/ICE + Zero-Knowledge X25519/AES-256-GCM E2E Relay + Coturn TURN** desteği sunar.
 
 ---
 
-## 4. Çoklu Platform Go Storage Agent Kurulumu (`apps/agent`)
+## 3. Üç Depolama Modu
+
+Bağlı cihazlar **Cihazlarım (`My Devices`)** panelinden anlık olarak üç moddan birine geçirilebilir:
+
+1. **Device Storage (`DEVICE_ONLY` — Yalnızca Cihaz):** Dosyalar yalnızca o cihazda tutulur; web panelinden doğrudan göz atma, yükleme, indirme, yeniden adlandırma ve silme yapılır.
+2. **Distributed Storage Pool (`DISTRIBUTED` — Dağıtık Depolama Havuzu):** Tüm bağlı cihazlarınızdaki klasörler **Tüm Cihazlar (Birleşik Havuz)** görünümünde birleşir. Otomatik yerleştirme (en fazla boş alana sahip çevrimiçi yazılabilir cihaz) veya manuel hedef seçimi desteklenir.
+3. **Folder Sync (`SYNC` — Klasör Senkronizasyonu):** Birden fazla cihazdaki klasörleri **Çift Yönlü (`Bidirectional`)**, **Sadece Gönder (`Send Only`)** veya **Sadece Al (`Receive Only`)** olarak eşitler. Çakışma politikaları: **İkisini de Koru (`Keep Both`)** veya **En Yeni Kazansın (`Newest Wins`)**.
+
+---
+
+## 4. Aylık Abonelik Planları & Aile Paylaşım Alanı
+
+FMKAL Cloud v2, plan bazlı yetkilendirme ve Süper Admin onaylı yükseltme iş akışıyla gelir (**Planlar / `BillingPlansPage`**):
+
+| Plan | Aylık Ücret | Kullanıcı | Cihaz Limiti | Öne Çıkan Özellikler |
+| :--- | :---: | :---: | :---: | :--- |
+| **Free** | ₩0 | 1 | 2 cihaz | Temel cihaz depolama, tarayıcı klasörü & WebDAV |
+| **Plus** | ₩4,900 | 1 | 3 cihaz | Dosya sürüm geçmişi, gelişmiş paylaşım linkleri |
+| **Pro ★ (Önerilen)** | ₩9,900 | 1 | 5 cihaz | Otomatik depolama yerleştirme, gelişmiş çakışma yönetimi, öncelikli senkronizasyon |
+| **Family** | ₩19,900 | En fazla 5 | Kullanıcı başı 4 (Toplam 20) | Tüm Pro özellikleri + **Onaylı Aile Daveti** ve otomatik **Aile Paylaşım Alanı (Family Shared Space)** |
+
+- **Süper Admin Onaylı Yükseltme & E-posta Bildirimi:** Kullanıcılar doğrudan ücretli plana geçemez; yükseltme talebi (`PlanUpgradeRequest`) oluşturduğunda tüm aktif `SUPER_ADMIN` hesaplarına otomatik HTML e-posta bildirimi gider. Süper Admin panelden onayladığında veya reddettiğinde kullanıcıya sonuç e-postası gönderilir.
+- **Rızaya Dayalı Aile Daveti (`FamilyInvite`):** Aile yöneticisi üyeleri zorla ekleyemez; davet gönderir ve üye kabul ettiğinde otomatik olarak paylaşımlı Aile Alanına dahil olur.
+
+---
+
+## 5. Süper Admin Kontrol Merkezi & Güvenlik Sertleştirmeleri
+
+### Süper Admin Paneli (`AdminPanelPage`)
+- **Yönetici Özeti (Overview):** MRR (aylık yinelenen gelir), aktif kullanıcı/oturum sayıları, çevrimiçi v2 cihazları, sistem sağlığı, bekleyen plan yükseltme talepleri ve son denetim kayıtları.
+- **Canlı Web / API Sürüm Senkronizasyon Rozeti:** Web ve API sürümlerini (`/api/v1/health` + `VERSION`) anlık karşılaştırır; eski önbellek veya uyumsuzluk durumunda uyarır.
+- **Zero-Trust Parola Sıfırlama:** Süper Admin kullanıcıların parolasını doğrudan değiştiremez veya geçici parola atayamaz — bunun yerine yalnızca kullanıcının kendi e-posta adresine güvenli tek kullanımlık parola sıfırlama bağlantısı gönderilir (mevcut parola ve oturumlar kullanıcı sıfırlayana kadar bozulmaz).
+- **Kullanıcı & Aile Yönetimi:** Arama, Rol/Plan/Durum filtreleri, 2FA sıfırlama, kullanıcı oturumu sonlandırma ve Aile Grupları izleme tablosu.
+- **Operasyon & Acil Durum Araçları:** Küresel **Sistem Duyuru Bandı** (`SystemConfig`), **Veritabanı Yedekleme Merkezi** (`runBackupNow` & yedek listesi), **Agent Eşleştirme Acil Durdurma Anahtarı (Kill-Switch)**, RFC-4180 **Denetim Kaydı CSV Dışa Aktarımı** ve tek tıkla **"Diğer Tüm Oturumları Sonlandır"**.
+
+### Güvenlik & Dayanıklılık Mimarisi
+- **WebSocket DoS & Backpressure Koruması (`/agent-ws`):** Kimliksiz bağlantı sınırı (global 100 / IP başı 5), 60 msg/sn hız limiti, 5 sn heartbeat, 10 sn snapshot kilidi ve 8 MiB akış geri basıncı.
+- **Sıfır RAM Şişmesi & Disk Temizliği:** Cihaz yüklemeleri `Multer diskStorage` + akış tabanlı aktarım ve `finally` temizliği ile çalışır.
+- **Go Agent Sertleştirmesi:** 8 eşzamanlı okuma/hash semaforu, yerel/özel ağ dışı adreslerde zorunlu `wss://`, E2E yanıtlarında Ed25519 (`agentEphemeralSig`) imzası.
+- **Redis Tabanlı Kasa & Atomik 2FA:** Private Vault kilitlemeleri/iptal edilen JTI'lar Redis'te tutulur; TOTP adımları atomik Redis Lua betiğiyle tek kullanımlık tüketilir.
+- **Nginx & Ağ Güvenliği:** `X-Forwarded-For` gerçek IP tespiti, HSTS başlıkları, `/agent-ws` hız/bağlantı sınırları, `/setup/verify-token` 5/dk hız sınırı ve 5 katmanlı izole Demo Sandbox.
+- **Çevrimdışı İşlem Kuyruğu & Çakışma Koruması:** Çevrimdışı cihazlarda önbellekli listeleme ve güvenli `mkdir` / `move` / `delete` kuyruklaması.
+- **Glassy UI, 3 Dil & Çift Tema:** Koyu/Açık Glassy tema ve yerleşik **Türkçe (`tr`)**, **İngilizce (`en`)**, **Korece (`ko`)** dil desteği.
+
+---
+
+## 6. Çoklu Platform Go Storage Agent Kurulumu (`apps/agent`)
 
 Web panelinde **Cihazlarım → Yeni Cihaz Bağla** modalını açtığınızda tek kullanımlık eşleştirme kodunuz (`FMKAL-XXXX-XXXX`) ve seçtiğiniz işletim sistemine özel kopyalanabilir kurulum komutları otomatik hazırlanır.
 
@@ -146,14 +185,14 @@ docker run -d --name fmkal-agent --restart unless-stopped \
 
 ---
 
-## 5. Control Plane Sunucu Kurulumu (Ubuntu + Docker Compose)
+## 7. Control Plane Sunucu Kurulumu (Coolify / Docker Compose)
 
 ### Gereksinimler
 
 - Ubuntu 22.04+ (veya Docker Engine destekleyen Linux)
 - Docker Engine & Docker Compose v2 (`docker compose version`)
 - `openssl` (gizli anahtar üretimi için)
-- Opsiyonel harici depolama diski (`/mnt/fmkal-storage`)
+- Coolify ile kurulumda Git dalını **`v2`** olarak seçin (varsayılan port: **`9761`**).
 
 ### Adım 1: `.env` Dosyasını Hazırlayın
 
@@ -166,15 +205,7 @@ openssl rand -hex 32
 
 `.env` içindeki `CHANGE_ME_*` değerlerini güncelleyin (`.env` dosyasını asla Git'e eklemeyin).
 
-### Adım 2: Harici SSD ve `.fmkal-mount` (Mount Guard) İşaretçisi (Opsiyonel)
-
-```bash
-sudo mkdir -p /mnt/fmkal-storage
-sudo chown -R 1001:1001 /mnt/fmkal-storage
-sudo -u '#1001' touch /mnt/fmkal-storage/.fmkal-mount
-```
-
-### Adım 3: Tüm Servisleri Başlatın
+### Adım 2: Tüm Servisleri Başlatın
 
 ```bash
 docker compose up -d --build
@@ -182,13 +213,17 @@ docker compose up -d --build
 
 > **Alternatif (Tek Komutluk Otomatik Kurulum Betiği):** `chmod +x infra/scripts/install.sh && ./infra/scripts/install.sh`
 
-İlk kurulumda üretilen tek kullanımlık `SETUP_TOKEN` değerini okuyup tarayıcıdan (`https://cloud.fmkal.com` veya `http://localhost:8080`) İlk Kurulum Sihirbazını tamamlayın:
+### Adım 3: İlk Kurulum Sihirbazı (Setup Wizard)
+
+İlk açılışta üretilen tek kullanımlık kurulum anahtarını API günlüklerinden okuyup tarayıcıdan (`https://cloud.fmkal.com` veya `http://localhost:9761`) **İlk Kurulum Sihirbazını** tamamlayın:
 
 ```bash
-docker logs fmkal-api | grep -i SETUP_TOKEN
+docker logs fmkalcloud-v2-api | grep -i "One-time Setup Token"
 ```
 
-### Cloudflare Tunnel & Otomatik PostgreSQL Yedekleme
+Kurulum sihirbazında depolama modu olarak **Yerel Klasör (`LOCAL_FOLDER`)** (dizini ve `.fmkal-mount` işaretçisini otomatik oluşturur) veya **Harici SSD (`EXTERNAL_SSD`)** seçebilirsiniz.
+
+### Cloudflare Tunnel, Coturn & Yedekleme Rehberleri
 
 - **Cloudflare Tunnel Rehberi:** [`infra/scripts/cloudflared-setup.md`](./infra/scripts/cloudflared-setup.md)
 - **Coturn TURN Yapılandırması:** [`infra/coturn/turnserver.conf`](./infra/coturn/turnserver.conf)
@@ -196,7 +231,7 @@ docker logs fmkal-api | grep -i SETUP_TOKEN
 
 ---
 
-## 6. Yerel Geliştirme
+## 8. Yerel Geliştirme
 
 Gereksinimler: **Node.js >= 20**, **Go >= 1.22** (ajan için), PostgreSQL 16 + Redis 7 (`docker compose up -d postgres redis`).
 
