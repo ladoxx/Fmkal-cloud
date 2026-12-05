@@ -1,7 +1,9 @@
 import type {
   AddDeviceRootRequest,
+  AddSyncMemberRequest,
   ApiResponse,
   CreatePairingCodeResponse,
+  CreateSyncGroupRequest,
   DeviceBrowseResponse,
   DeviceFileEntryDto,
   DeviceMkdirRequest,
@@ -15,6 +17,8 @@ import type {
   PendingDeviceOperationDto,
   PlacementPolicy,
   StorageDeviceDto,
+  SyncGroupDto,
+  SyncRunResultDto,
   UnifiedFilesResponse,
   UnifiedUploadResponse,
   UpdateDeviceRequest,
@@ -604,6 +608,69 @@ export function sendP2PIceCandidate(
     {
       method: 'POST',
       body,
+    },
+  );
+}
+
+export interface DeleteSyncGroupResponse {
+  readonly deleted: boolean;
+  readonly groupId: string;
+}
+
+export function listSyncGroups(): Promise<SyncGroupDto[]> {
+  return apiRequest<SyncGroupDto[]>('/devices/sync-groups');
+}
+
+export function createSyncGroup(
+  body: CreateSyncGroupRequest,
+): Promise<SyncGroupDto> {
+  return apiRequest<SyncGroupDto>('/devices/sync-groups', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function deleteSyncGroup(
+  groupId: string,
+): Promise<DeleteSyncGroupResponse> {
+  return apiRequest<DeleteSyncGroupResponse>(
+    `/devices/sync-groups/${encodeURIComponent(groupId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+export function addSyncGroupMember(
+  groupId: string,
+  body: AddSyncMemberRequest,
+): Promise<SyncGroupDto> {
+  return apiRequest<SyncGroupDto>(
+    `/devices/sync-groups/${encodeURIComponent(groupId)}/members`,
+    {
+      method: 'POST',
+      body,
+    },
+  );
+}
+
+export function removeSyncGroupMember(
+  groupId: string,
+  memberId: string,
+): Promise<SyncGroupDto> {
+  return apiRequest<SyncGroupDto>(
+    `/devices/sync-groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+export function runSyncGroup(groupId: string): Promise<SyncRunResultDto> {
+  return apiRequest<SyncRunResultDto>(
+    `/devices/sync-groups/${encodeURIComponent(groupId)}/run`,
+    {
+      method: 'POST',
     },
   );
 }

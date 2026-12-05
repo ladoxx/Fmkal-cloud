@@ -71,6 +71,17 @@ enum DeviceOpStatus {
   FAILED
 }
 
+enum SyncDirection {
+  BIDIRECTIONAL
+  SEND_ONLY
+  RECEIVE_ONLY
+}
+
+enum SyncConflictPolicy {
+  KEEP_BOTH
+  NEWEST_WINS
+}
+
 enum ContactStatus {
   PENDING
   ACCEPTED
@@ -136,6 +147,7 @@ model User {
   auditLogs          AuditLog[]
   storageDevices     StorageDevice[]
   pendingDeviceOperations PendingDeviceOperation[]
+  syncGroups         SyncGroup[]
 
   @@index([role])
   @@index([isActive])
@@ -954,6 +966,7 @@ model StorageDevice {
   allowedRoots DeviceAllowedRoot[]
   fileEntries  DeviceFileEntry[]
   pendingDeviceOperations PendingDeviceOperation[]
+  syncGroupMembers SyncGroupMember[]
 
   @@index([ownerId, status])
   @@index([ownerId, createdAt])
@@ -974,6 +987,7 @@ model DeviceAllowedRoot {
   device      StorageDevice     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   fileEntries DeviceFileEntry[]
   pendingDeviceOperations PendingDeviceOperation[]
+  syncGroupMembers SyncGroupMember[]
 
   @@unique([deviceId, localPath])
   @@index([deviceId, isActive])
@@ -1024,4 +1038,41 @@ model PendingDeviceOperation {
   @@index([ownerId, status, createdAt])
   @@index([deviceId, status, createdAt])
   @@map("pending_device_operations")
+}
+
+model SyncGroup {
+  id             String             @id @default(uuid())
+  ownerId        String             @map("owner_id")
+  name           String
+  conflictPolicy SyncConflictPolicy @default(KEEP_BOTH) @map("conflict_policy")
+  isActive       Boolean            @default(true) @map("is_active")
+  lastSyncedAt   DateTime?          @map("last_synced_at")
+  createdAt      DateTime           @default(now()) @map("created_at")
+  updatedAt      DateTime           @updatedAt @map("updated_at")
+
+  owner   User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  members SyncGroupMember[]
+
+  @@index([ownerId, isActive])
+  @@map("sync_groups")
+}
+
+model SyncGroupMember {
+  id            String        @id @default(uuid())
+  syncGroupId   String        @map("sync_group_id")
+  deviceId      String        @map("device_id")
+  rootId        String        @map("root_id")
+  subfolderPath String        @default("") @map("subfolder_path")
+  direction     SyncDirection @default(BIDIRECTIONAL)
+  lastSyncedAt  DateTime?     @map("last_synced_at")
+  createdAt     DateTime      @default(now()) @map("created_at")
+
+  syncGroup SyncGroup         @relation(fields: [syncGroupId], references: [id], onDelete: Cascade)
+  device    StorageDevice     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  root      DeviceAllowedRoot @relation(fields: [rootId], references: [id], onDelete: Cascade)
+
+  @@unique([syncGroupId, rootId, subfolderPath])
+  @@index([syncGroupId])
+  @@index([deviceId])
+  @@map("sync_group_members")
 }

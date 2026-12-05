@@ -58,6 +58,12 @@ export interface AgentWriteResult {
   mtimeMs: string;
 }
 
+export interface AgentHashResult {
+  sha256: string;
+  sizeBytes: string;
+  mtimeMs: string;
+}
+
 export interface AgentReadStreamResult {
   stream: PassThrough;
   totalBytes?: number;
@@ -100,6 +106,7 @@ type RpcResponseType =
   | 'fs.list.res'
   | 'fs.op.res'
   | 'fs.write.res'
+  | 'fs.hash.res'
   | 'fs.write.e2e.ready'
   | 'fs.write.e2e.ack'
   | 'p2p.answer';
@@ -597,6 +604,49 @@ export class AgentGatewayService
     if (res.ok !== true) {
       throw this.mapAgentError(res.error);
     }
+  }
+
+  async requestHash(
+    deviceId: string,
+    rootId: string,
+    relativePath: string,
+  ): Promise<AgentHashResult> {
+    const res = await this.sendRpcRequest(
+      deviceId,
+      'fs.hash.res',
+      RPC_TIMEOUT_MS,
+      (reqId) => ({
+        type: 'fs.hash',
+        reqId,
+        rootId,
+        relativePath,
+      }),
+    );
+
+    if (res.ok !== true) {
+      throw this.mapAgentError(res.error);
+    }
+
+    const sha256 =
+      typeof res.sha256 === 'string' && res.sha256.trim()
+        ? res.sha256.trim().slice(0, 128)
+        : '';
+
+    if (!sha256) {
+      throw new BadGatewayException({
+        code: 'INVALID_AGENT_RESPONSE',
+        messageKey: 'devices.errors.agentError',
+      });
+    }
+
+    const sizeBytes = this.parseNonNegativeBigInt(res.sizeBytes) ?? 0n;
+    const mtimeMs = this.parseNonNegativeBigInt(res.mtimeMs) ?? 0n;
+
+    return {
+      sha256,
+      sizeBytes: sizeBytes.toString(),
+      mtimeMs: mtimeMs.toString(),
+    };
   }
 
   openReadStream(
@@ -1107,6 +1157,7 @@ export class AgentGatewayService
       case 'fs.list.res':
       case 'fs.op.res':
       case 'fs.write.res':
+      case 'fs.hash.res':
       case 'fs.write.e2e.ready':
       case 'fs.write.e2e.ack':
       case 'p2p.answer':

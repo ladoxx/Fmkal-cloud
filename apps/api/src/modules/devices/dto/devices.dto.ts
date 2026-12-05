@@ -7,6 +7,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsString,
+  IsUUID,
   Matches,
   Max,
   MaxLength,
@@ -16,8 +17,12 @@ import {
 } from 'class-validator';
 import {
   DeviceStorageMode,
+  SyncConflictPolicy,
+  SyncDirection,
   type AddDeviceRootRequest,
+  type AddSyncMemberRequest,
   type CompleteDevicePairingRequest,
+  type CreateSyncGroupRequest,
   type DeviceMkdirRequest,
   type DeviceMoveRequest,
   type E2EDownloadRequest,
@@ -230,4 +235,32 @@ export class E2EUploadChunkDto implements E2EUploadChunkRequest {
 
   @IsBoolean()
   done!: boolean;
+}
+
+export class CreateSyncGroupDto implements CreateSyncGroupRequest {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  name!: string;
+
+  @IsOptional()
+  @IsEnum(SyncConflictPolicy)
+  conflictPolicy?: SyncConflictPolicy;
+}
+
+export class AddSyncMemberDto implements AddSyncMemberRequest {
+  @IsUUID()
+  deviceId!: string;
+
+  @IsUUID()
+  rootId!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(1024)
+  subfolderPath?: string;
+
+  @IsOptional()
+  @IsEnum(SyncDirection)
+  direction?: SyncDirection;
 }

@@ -60,6 +60,7 @@ import {
   updateDeviceRoot,
 } from './devicesApi';
 import { DeviceFileBrowserModal } from './DeviceFileBrowserModal';
+import { FolderSyncPanel } from './FolderSyncPanel';
 import { PendingOperationsPanel } from './PendingOperationsPanel';
 import { probeDeviceP2PConnection } from './p2pClient';
 import type { P2PProbeResult } from './p2pClient';
@@ -724,6 +725,15 @@ export function DevicesPage() {
         <PendingOperationsPanel
           refreshSignal={opsRefreshSignal}
           onChanged={() => void loadDevices(true)}
+        />
+      )}
+
+      {/* Multi-Device Folder Sync Groups (non-DEMO users) */}
+      {!isDemo && (
+        <FolderSyncPanel
+          devices={devices}
+          isDemo={isDemo}
+          refreshSignal={opsRefreshSignal}
         />
       )}
 

@@ -26,14 +26,16 @@ import (
 	"github.com/fmkal/fmkal-agent/internal/disk"
 	"github.com/fmkal/fmkal-agent/internal/fsjail"
 	"github.com/fmkal/fmkal-agent/internal/p2p"
+	"github.com/fmkal/fmkal-agent/internal/syncwatch"
 	"github.com/fmkal/fmkal-agent/internal/wsclient"
 )
 
 const (
 	// Version is the FMKAL Storage Agent semantic version.
-	Version = "2.0.0.7"
+	Version = "2.0.0.8"
 
 	heartbeatInterval     = 30 * time.Second
+	watchInterval         = 20 * time.Second
 	rescanInterval        = 5 * time.Minute
 	authTimeout           = 15 * time.Second
 	initialBackoff        = 2 * time.Second
@@ -42,6 +44,7 @@ const (
 	defaultReadChunkSize  = 512 * 1024  // 512 KiB
 	maxReadChunkSize      = 1024 * 1024 // 1 MiB
 	maxE2EReadFileBytes   = 50 << 20    // 50 MiB
+	maxHashFileBytes      = 256 << 20   // 256 MiB
 	maxConcurrentWrites   = 8
 	maxWriteFileBytes     = 512 << 20 // 512 MiB
 	defaultSTUNServer     = "stun.l.google.com:19302"
@@ -161,6 +164,16 @@ type fsOpResMsg struct {
 	Error string `json:"error,omitempty"`
 }
 
+type fsHashResMsg struct {
+	Type      string `json:"type"`
+	ReqID     string `json:"reqId"`
+	OK        bool   `json:"ok"`
+	SHA256    string `json:"sha256,omitempty"`
+	SizeBytes *int64 `json:"sizeBytes,omitempty"`
+	MtimeMs   int64  `json:"mtimeMs,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
 type fsReadChunkMsg struct {
 	Type       string `json:"type"`
 	ReqID      string `json:"reqId"`
@@ -257,6 +270,8 @@ type Runner struct {
 
 	p2pMu       sync.Mutex
 	p2pSessions map[string]*p2pSession
+
+	syncTracker *syncwatch.Tracker
 }
 
 // NewRunner creates a new Runner for cfg.
@@ -269,6 +284,7 @@ func NewRunner(cfg *config.Config, logger *log.Logger) *Runner {
 		logger:       logger,
 		activeWrites: make(map[string]*activeWrite),
 		p2pSessions:  make(map[string]*p2pSession),
+		syncTracker:  syncwatch.NewTracker(),
 	}
 }
 
@@ -461,6 +477,12 @@ func (r *Runner) runSession(ctx context.Context, wsURL string) (bool, error) {
 				defer wg.Done()
 				r.handleFSMove(ws, m)
 			}(msg)
+		case "fs.hash":
+			wg.Add(1)
+			go func(m incomingMessage) {
+				defer wg.Done()
+				r.handleFSHash(sessionCtx, ws, m)
+			}(msg)
 		case "fs.read.start":
 			wg.Add(1)
 			go func(m incomingMessage) {
@@ -516,6 +538,9 @@ func (r *Runner) backgroundLoop(ctx context.Context, ws *wsclient.Conn, scanCh <
 	hbTicker := time.NewTicker(heartbeatInterval)
 	defer hbTicker.Stop()
 
+	watchTicker := time.NewTicker(watchInterval)
+	defer watchTicker.Stop()
+
 	rescanTicker := time.NewTicker(rescanInterval)
 	defer rescanTicker.Stop()
 
@@ -532,6 +557,12 @@ func (r *Runner) backgroundLoop(ctx context.Context, ws *wsclient.Conn, scanCh <
 		case <-scanCh:
 			if err := r.scanAndPublishAll(ctx, ws); err != nil {
 				r.logger.Printf("index publish failed: %v", err)
+				_ = ws.Close()
+				return
+			}
+		case <-watchTicker.C:
+			if err := r.watchAndPublishChanged(ctx, ws); err != nil {
+				r.logger.Printf("change-watch index publish failed: %v", err)
 				_ = ws.Close()
 				return
 			}
@@ -703,6 +734,14 @@ func (r *Runner) matchAuthorizedRoots() []authorizedRootPair {
 }
 
 func (r *Runner) scanAndPublishAll(ctx context.Context, ws *wsclient.Conn) error {
+	return r.publishSnapshots(ctx, ws, false)
+}
+
+func (r *Runner) watchAndPublishChanged(ctx context.Context, ws *wsclient.Conn) error {
+	return r.publishSnapshots(ctx, ws, true)
+}
+
+func (r *Runner) publishSnapshots(ctx context.Context, ws *wsclient.Conn, onlyChanged bool) error {
 	pairs := r.matchAuthorizedRoots()
 	if len(pairs) == 0 {
 		return nil
@@ -725,7 +764,15 @@ func (r *Runner) scanAndPublishAll(ctx context.Context, ws *wsclient.Conn) error
 			continue
 		}
 
-		r.logger.Printf("publishing index.snapshot for root=%s (%s): %d entries", pair.server.ID, pair.local.Label, len(entries))
+		if onlyChanged && !r.syncTracker.HasChanged(pair.server.ID, entries) {
+			continue
+		}
+
+		if onlyChanged {
+			r.logger.Printf("local changes detected in root=%s (%s): publishing index.snapshot (%d entries)", pair.server.ID, pair.local.Label, len(entries))
+		} else {
+			r.logger.Printf("publishing index.snapshot for root=%s (%s): %d entries", pair.server.ID, pair.local.Label, len(entries))
+		}
 		if err := ws.WriteJSON(indexSnapshotMsg{
 			Type:    "index.snapshot",
 			RootID:  pair.server.ID,
@@ -733,6 +780,7 @@ func (r *Runner) scanAndPublishAll(ctx context.Context, ws *wsclient.Conn) error
 		}); err != nil {
 			return fmt.Errorf("send index.snapshot for root %s: %w", pair.server.ID, err)
 		}
+		r.syncTracker.MarkSynced(pair.server.ID, entries)
 	}
 	return nil
 }
@@ -892,6 +940,68 @@ func (r *Runner) handleFSMove(ws *wsclient.Conn, msg incomingMessage) {
 		Type:  "fs.op.res",
 		ReqID: msg.ReqID,
 		OK:    true,
+	})
+}
+
+func (r *Runner) handleFSHash(ctx context.Context, ws *wsclient.Conn, msg incomingMessage) {
+	if msg.ReqID == "" {
+		return
+	}
+
+	sendErr := func(errMsg string) {
+		_ = ws.WriteJSON(fsHashResMsg{
+			Type:  "fs.hash.res",
+			ReqID: msg.ReqID,
+			OK:    false,
+			Error: errMsg,
+		})
+	}
+
+	jail, _, err := r.authorizeRoot(msg.RootID, false)
+	if err != nil {
+		sendErr(err.Error())
+		return
+	}
+
+	f, info, err := jail.OpenRead(msg.RelativePath)
+	if err != nil {
+		sendErr(err.Error())
+		return
+	}
+	defer func() { _ = f.Close() }()
+
+	if info.IsDir() {
+		sendErr("cannot hash a directory")
+		return
+	}
+	if info.Size() > maxHashFileBytes {
+		sendErr(fmt.Sprintf("file size %d exceeds max hash limit %d", info.Size(), maxHashFileBytes))
+		return
+	}
+
+	if ctx.Err() != nil {
+		return
+	}
+
+	hasher := sha256.New()
+	written, err := io.Copy(hasher, io.LimitReader(f, maxHashFileBytes+1))
+	if err != nil {
+		sendErr(fmt.Sprintf("hash file: %v", err))
+		return
+	}
+	if written > maxHashFileBytes {
+		sendErr(fmt.Sprintf("file size exceeds max hash limit %d", maxHashFileBytes))
+		return
+	}
+
+	sizeBytes := written
+	_ = ws.WriteJSON(fsHashResMsg{
+		Type:      "fs.hash.res",
+		ReqID:     msg.ReqID,
+		OK:        true,
+		SHA256:    hex.EncodeToString(hasher.Sum(nil)),
+		SizeBytes: &sizeBytes,
+		MtimeMs:   info.ModTime().UnixMilli(),
 	})
 }
 

@@ -34,6 +34,8 @@ import type {
   P2PIceConfigResponse,
   PendingDeviceOperationDto,
   StorageDeviceDto,
+  SyncGroupDto,
+  SyncRunResultDto,
   UnifiedFilesResponse,
   UnifiedUploadResponse,
 } from '@fmkal/shared';
@@ -44,9 +46,12 @@ import {
 } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { DevicesService } from './devices.service';
+import { SyncService } from './sync.service';
 import {
   AddDeviceRootDto,
+  AddSyncMemberDto,
   CompleteDevicePairingDto,
+  CreateSyncGroupDto,
   DeviceMkdirDto,
   DeviceMoveDto,
   E2EDownloadDto,
@@ -62,7 +67,10 @@ const MAX_DEVICE_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MiB
 
 @Controller('devices')
 export class DevicesController {
-  constructor(private readonly devicesService: DevicesService) {}
+  constructor(
+    private readonly devicesService: DevicesService,
+    private readonly syncService: SyncService,
+  ) {}
 
   @Get()
   @UseGuards(JwtAuthGuard)
@@ -224,6 +232,98 @@ export class DevicesController {
     @CurrentUser() user: AuthenticatedUser,
   ): ApiResponse<P2PIceConfigResponse> {
     const data = this.devicesService.getP2PIceConfig(user);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Get('sync-groups')
+  @UseGuards(JwtAuthGuard)
+  async listSyncGroups(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<ApiResponse<SyncGroupDto[]>> {
+    const data = await this.syncService.listSyncGroups(user);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('sync-groups')
+  @UseGuards(JwtAuthGuard)
+  async createSyncGroup(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateSyncGroupDto,
+  ): Promise<ApiResponse<SyncGroupDto>> {
+    const data = await this.syncService.createSyncGroup(user, dto);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Delete('sync-groups/:groupId')
+  @UseGuards(JwtAuthGuard)
+  async deleteSyncGroup(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('groupId', new ParseUUIDPipe()) groupId: string,
+  ): Promise<ApiResponse<{ deleted: boolean; groupId: string }>> {
+    const data = await this.syncService.deleteSyncGroup(user, groupId);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('sync-groups/:groupId/members')
+  @UseGuards(JwtAuthGuard)
+  async addSyncMember(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('groupId', new ParseUUIDPipe()) groupId: string,
+    @Body() dto: AddSyncMemberDto,
+  ): Promise<ApiResponse<SyncGroupDto>> {
+    const data = await this.syncService.addMember(user, groupId, dto);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Delete('sync-groups/:groupId/members/:memberId')
+  @UseGuards(JwtAuthGuard)
+  async removeSyncMember(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('groupId', new ParseUUIDPipe()) groupId: string,
+    @Param('memberId', new ParseUUIDPipe()) memberId: string,
+  ): Promise<ApiResponse<SyncGroupDto>> {
+    const data = await this.syncService.removeMember(user, groupId, memberId);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('sync-groups/:groupId/run')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { ttl: 60_000, limit: 6 } })
+  async runSyncGroup(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('groupId', new ParseUUIDPipe()) groupId: string,
+    @Req() req: Request,
+  ): Promise<ApiResponse<SyncRunResultDto>> {
+    const data = await this.syncService.runSyncGroup(
+      user,
+      groupId,
+      extractRequestMeta(req),
+    );
     return {
       success: true,
       data,

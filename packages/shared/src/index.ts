@@ -55,6 +55,17 @@ export enum DeviceOpStatus {
   FAILED = 'FAILED',
 }
 
+export enum SyncDirection {
+  BIDIRECTIONAL = 'BIDIRECTIONAL',
+  SEND_ONLY = 'SEND_ONLY',
+  RECEIVE_ONLY = 'RECEIVE_ONLY',
+}
+
+export enum SyncConflictPolicy {
+  KEEP_BOTH = 'KEEP_BOTH',
+  NEWEST_WINS = 'NEWEST_WINS',
+}
+
 export type EmailTemplateKey =
   | 'PASSWORD_RESET'
   | 'LOGIN_ALERT'
@@ -1569,6 +1580,57 @@ export interface E2EUploadChunkResponse {
   ok: boolean;
   done: boolean;
   entry?: DeviceFileEntryDto;
+}
+
+export interface SyncGroupMemberDto {
+  id: string;
+  syncGroupId: string;
+  deviceId: string;
+  deviceName: string;
+  deviceStatus: DeviceStatus;
+  rootId: string;
+  rootLabel: string;
+  isReadOnly: boolean;
+  subfolderPath: string;
+  direction: SyncDirection;
+  lastSyncedAt: string | null;
+  createdAt: string;
+}
+
+export interface SyncGroupDto {
+  id: string;
+  ownerId: string;
+  name: string;
+  conflictPolicy: SyncConflictPolicy;
+  isActive: boolean;
+  lastSyncedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  members: SyncGroupMemberDto[];
+}
+
+export interface CreateSyncGroupRequest {
+  name: string;
+  conflictPolicy?: SyncConflictPolicy;
+}
+
+export interface AddSyncMemberRequest {
+  deviceId: string;
+  rootId: string;
+  subfolderPath?: string;
+  direction?: SyncDirection;
+}
+
+export interface SyncRunResultDto {
+  syncGroupId: string;
+  syncedAt: string;
+  onlineMembers: number;
+  skippedOfflineDevices: number;
+  filesScanned: number;
+  filesTransferred: number;
+  filesSkippedIdentical: number;
+  conflictsCreated: number;
+  errors: string[];
 }
 
 export const DEMO_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
