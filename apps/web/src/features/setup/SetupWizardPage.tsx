@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Folder,
   HardDrive,
   KeyRound,
   Languages,
@@ -40,8 +41,10 @@ import { apiRequest, isApiError } from '../../lib/apiClient';
 import { useAuth } from '../../stores/authStore';
 
 type WizardStep = 0 | 1 | 2;
+type SetupStoragePoolType = 'LOCAL_FOLDER' | 'EXTERNAL_SSD';
 
-const DEFAULT_MOUNT_PATH = '/mnt/fmkal/main';
+const DEFAULT_LOCAL_PATH = '/mnt/fmkal/main';
+const DEFAULT_SSD_PATH = '/mnt/fmkal-storage';
 
 export function SetupWizardPage() {
   const { t, i18n } = useTranslation();
@@ -69,9 +72,23 @@ export function SetupWizardPage() {
   // Step 2
   const [masterApprovalPin, setMasterApprovalPin] = useState<string>('');
   const [showMasterPin, setShowMasterPin] = useState<boolean>(false);
+  const [storagePoolType, setStoragePoolType] =
+    useState<SetupStoragePoolType>('LOCAL_FOLDER');
   const [storagePoolName, setStoragePoolName] = useState<string>('');
   const [storageMountPath, setStorageMountPath] =
-    useState<string>(DEFAULT_MOUNT_PATH);
+    useState<string>(DEFAULT_LOCAL_PATH);
+
+  const handleSelectStoragePoolType = (nextType: SetupStoragePoolType): void => {
+    setStoragePoolType(nextType);
+    if (nextType === 'LOCAL_FOLDER' && storageMountPath === DEFAULT_SSD_PATH) {
+      setStorageMountPath(DEFAULT_LOCAL_PATH);
+    } else if (
+      nextType === 'EXTERNAL_SSD' &&
+      storageMountPath === DEFAULT_LOCAL_PATH
+    ) {
+      setStorageMountPath(DEFAULT_SSD_PATH);
+    }
+  };
 
   useEffect(() => {
     return subscribeThemeChange((nextTheme) => {
@@ -175,6 +192,7 @@ export function SetupWizardPage() {
         password,
         masterApprovalPin,
         storagePoolName: storagePoolName.trim(),
+        storagePoolType,
         storageMountPath: storageMountPath.trim(),
       };
 
@@ -475,12 +493,103 @@ export function SetupWizardPage() {
                 }
               />
 
+              {/* Storage Pool Type Selector: Local Folder vs External SSD */}
+              <div className="flex flex-col gap-2">
+                <span className="text-xs font-medium text-[var(--fmkal-text-secondary)]">
+                  {t('setup.storageTypeLabel')}
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => handleSelectStoragePoolType('LOCAL_FOLDER')}
+                    className="flex items-start gap-3 rounded-xl p-3 border text-left transition-all cursor-pointer"
+                    style={{
+                      borderColor:
+                        storagePoolType === 'LOCAL_FOLDER'
+                          ? 'var(--fmkal-cyber-electric)'
+                          : 'var(--fmkal-border-glass)',
+                      background:
+                        storagePoolType === 'LOCAL_FOLDER'
+                          ? 'var(--fmkal-accent-electric-soft)'
+                          : 'var(--fmkal-surface-input)',
+                    }}
+                  >
+                    <Folder
+                      size={18}
+                      className="shrink-0 mt-0.5"
+                      style={{
+                        color:
+                          storagePoolType === 'LOCAL_FOLDER'
+                            ? 'var(--fmkal-cyber-electric)'
+                            : 'var(--fmkal-text-muted)',
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[var(--fmkal-text-primary)]">
+                        {t('setup.storageTypeLocal')}
+                      </div>
+                      <div className="text-[11px] text-[var(--fmkal-text-muted)] mt-0.5">
+                        {t('setup.storageTypeLocalDesc')}
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => handleSelectStoragePoolType('EXTERNAL_SSD')}
+                    className="flex items-start gap-3 rounded-xl p-3 border text-left transition-all cursor-pointer"
+                    style={{
+                      borderColor:
+                        storagePoolType === 'EXTERNAL_SSD'
+                          ? 'var(--fmkal-cyber-electric)'
+                          : 'var(--fmkal-border-glass)',
+                      background:
+                        storagePoolType === 'EXTERNAL_SSD'
+                          ? 'var(--fmkal-accent-electric-soft)'
+                          : 'var(--fmkal-surface-input)',
+                    }}
+                  >
+                    <HardDrive
+                      size={18}
+                      className="shrink-0 mt-0.5"
+                      style={{
+                        color:
+                          storagePoolType === 'EXTERNAL_SSD'
+                            ? 'var(--fmkal-cyber-electric)'
+                            : 'var(--fmkal-text-muted)',
+                      }}
+                    />
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[var(--fmkal-text-primary)]">
+                        {t('setup.storageTypeExternal')}
+                      </div>
+                      <div className="text-[11px] text-[var(--fmkal-text-muted)] mt-0.5">
+                        {t('setup.storageTypeExternalDesc')}
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <GlassInput
                   label={t('setup.storageNameLabel')}
+                  placeholder={
+                    storagePoolType === 'LOCAL_FOLDER'
+                      ? t('setup.storageNamePlaceholderLocal')
+                      : t('setup.storageNamePlaceholderExternal')
+                  }
                   value={storagePoolName}
                   onChange={(e) => setStoragePoolName(e.target.value)}
-                  leftIcon={<HardDrive size={16} />}
+                  leftIcon={
+                    storagePoolType === 'LOCAL_FOLDER' ? (
+                      <Folder size={16} />
+                    ) : (
+                      <HardDrive size={16} />
+                    )
+                  }
                   minLength={2}
                   maxLength={80}
                   required
@@ -488,11 +597,25 @@ export function SetupWizardPage() {
                 />
 
                 <GlassInput
-                  label={t('setup.storagePathLabel')}
-                  helperText={t('setup.storagePathHelp')}
+                  label={
+                    storagePoolType === 'LOCAL_FOLDER'
+                      ? t('setup.storageFolderPathLabel')
+                      : t('setup.storagePathLabel')
+                  }
+                  helperText={
+                    storagePoolType === 'LOCAL_FOLDER'
+                      ? t('setup.storageFolderPathHelp')
+                      : t('setup.storagePathHelp')
+                  }
                   value={storageMountPath}
                   onChange={(e) => setStorageMountPath(e.target.value)}
-                  leftIcon={<HardDrive size={16} />}
+                  leftIcon={
+                    storagePoolType === 'LOCAL_FOLDER' ? (
+                      <Folder size={16} />
+                    ) : (
+                      <HardDrive size={16} />
+                    )
+                  }
                   maxLength={512}
                   required
                   disabled={isSubmitting}

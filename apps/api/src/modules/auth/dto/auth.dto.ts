@@ -1,6 +1,8 @@
 import {
   IsEmail,
+  IsIn,
   IsNotEmpty,
+  IsOptional,
   IsString,
   Matches,
   MaxLength,
@@ -66,6 +68,10 @@ export class SetupCompleteDto implements SetupCompleteRequest {
   @MinLength(2)
   @MaxLength(80)
   storagePoolName!: string;
+
+  @IsOptional()
+  @IsIn(['LOCAL_FOLDER', 'EXTERNAL_SSD'])
+  storagePoolType?: 'LOCAL_FOLDER' | 'EXTERNAL_SSD';
 
   @IsString()
   @IsNotEmpty()

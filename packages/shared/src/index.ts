@@ -194,6 +194,7 @@ export interface SetupCompleteRequest {
   password: string;
   masterApprovalPin: string;
   storagePoolName: string;
+  storagePoolType?: 'LOCAL_FOLDER' | 'EXTERNAL_SSD';
   storageMountPath: string;
 }
 

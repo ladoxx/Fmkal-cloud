@@ -1,3 +1,5 @@
+import * as fsp from 'fs/promises';
+import * as path from 'path';
 import {
   ForbiddenException,
   Injectable,
@@ -129,6 +131,10 @@ export class SetupService implements OnModuleInit {
     const normalizedEmail = dto.email.trim().toLowerCase();
     const displayName = dto.displayName.trim();
     const storagePoolName = dto.storagePoolName.trim();
+    const storagePoolType =
+      dto.storagePoolType === 'LOCAL_FOLDER' ? 'LOCAL_FOLDER' : 'EXTERNAL_SSD';
+    const storagePoolSlug =
+      storagePoolType === 'LOCAL_FOLDER' ? 'default-local' : 'default-external';
     const storageMountPath = dto.storageMountPath.trim();
 
     const [passwordHash, masterApprovalHash] = await Promise.all([
@@ -197,11 +203,11 @@ export class SetupService implements OnModuleInit {
       });
 
       await tx.storagePool.upsert({
-        where: { slug: 'default-external' },
+        where: { slug: storagePoolSlug },
         create: {
           name: storagePoolName,
-          slug: 'default-external',
-          type: 'EXTERNAL_SSD',
+          slug: storagePoolSlug,
+          type: storagePoolType,
           mountPath: storageMountPath,
           markerFile: '.fmkal-mount',
           isDefault: true,
@@ -209,7 +215,7 @@ export class SetupService implements OnModuleInit {
         },
         update: {
           name: storagePoolName,
-          type: 'EXTERNAL_SSD',
+          type: storagePoolType,
           mountPath: storageMountPath,
           markerFile: '.fmkal-mount',
           isDefault: true,
@@ -228,7 +234,8 @@ export class SetupService implements OnModuleInit {
           approvedByMasterPin: true,
           metadata: {
             username: user.username,
-            storagePoolSlug: 'default-external',
+            storagePoolSlug,
+            storagePoolType,
             storageMountPath,
           },
         },
@@ -236,6 +243,23 @@ export class SetupService implements OnModuleInit {
 
       return user;
     });
+
+    // For local PC/server folders, auto-create directory and .fmkal-mount marker if writable
+    if (storagePoolType === 'LOCAL_FOLDER') {
+      try {
+        await fsp.mkdir(storageMountPath, { recursive: true });
+        const markerPath = path.join(storageMountPath, '.fmkal-mount');
+        try {
+          await fsp.access(markerPath);
+        } catch {
+          await fsp.writeFile(markerPath, '');
+        }
+      } catch (error) {
+        this.logger.warn(
+          `Could not auto-initialize local folder "${storageMountPath}": ${error instanceof Error ? error.message : 'unknown error'}`,
+        );
+      }
+    }
 
     return {
       user: this.toAuthUserProfile(createdUser),
