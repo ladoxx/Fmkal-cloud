@@ -936,6 +936,7 @@ model StorageDevice {
 
   owner        User                @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   allowedRoots DeviceAllowedRoot[]
+  fileEntries  DeviceFileEntry[]
 
   @@index([ownerId, status])
   @@index([ownerId, createdAt])
@@ -953,9 +954,30 @@ model DeviceAllowedRoot {
   createdAt  DateTime @default(now()) @map("created_at")
   updatedAt  DateTime @updatedAt @map("updated_at")
 
-  device StorageDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  device      StorageDevice     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  fileEntries DeviceFileEntry[]
 
   @@unique([deviceId, localPath])
   @@index([deviceId, isActive])
   @@map("device_allowed_roots")
+}
+
+model DeviceFileEntry {
+  id           String   @id @default(uuid())
+  deviceId     String   @map("device_id")
+  rootId       String   @map("root_id")
+  relativePath String   @map("relative_path")
+  name         String
+  isDir        Boolean  @default(false) @map("is_dir")
+  sizeBytes    BigInt   @default(0) @map("size_bytes")
+  mtimeMs      BigInt   @default(0) @map("mtime_ms")
+  sha256       String?
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  device StorageDevice     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  root   DeviceAllowedRoot @relation(fields: [rootId], references: [id], onDelete: Cascade)
+
+  @@unique([rootId, relativePath])
+  @@index([deviceId, rootId])
+  @@map("device_file_entries")
 }

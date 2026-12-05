@@ -1355,6 +1355,19 @@ export interface UpdateDeviceRootRequest {
   quotaBytes?: string | null;
 }
 
+export interface DeviceFileEntryDto {
+  id: string;
+  deviceId: string;
+  rootId: string;
+  relativePath: string;
+  name: string;
+  isDir: boolean;
+  sizeBytes: string;
+  mtimeMs: string;
+  sha256: string | null;
+  updatedAt: string;
+}
+
 export const DEMO_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
 export const DEMO_RESET_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 

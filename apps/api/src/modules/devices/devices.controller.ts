@@ -9,6 +9,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -18,6 +19,7 @@ import type {
   ApiResponse,
   CompleteDevicePairingResponse,
   CreatePairingCodeResponse,
+  DeviceFileEntryDto,
   StorageDeviceDto,
 } from '@fmkal/shared';
 import { extractRequestMeta } from '../../common/request-ip.util';
@@ -189,6 +191,27 @@ export class DevicesController {
       user,
       deviceId,
       rootId,
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Get(':id/roots/:rootId/entries')
+  @UseGuards(JwtAuthGuard)
+  async listRootEntries(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Param('rootId', new ParseUUIDPipe()) rootId: string,
+    @Query('prefix') prefix?: string,
+  ): Promise<ApiResponse<DeviceFileEntryDto[]>> {
+    const data = await this.devicesService.listRootEntries(
+      user,
+      deviceId,
+      rootId,
+      prefix,
     );
     return {
       success: true,

@@ -16,11 +16,13 @@ import {
   type CompleteDevicePairingResponse,
   type CreatePairingCodeResponse,
   type DeviceAllowedRootDto,
+  type DeviceFileEntryDto,
   type StorageDeviceDto,
 } from '@fmkal/shared';
 import { RedisSecurityService } from '../../common/redis-security.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import { AgentGatewayService } from './agent-gateway.service';
 import type {
   AddDeviceRootDto,
   CompleteDevicePairingDto,
@@ -46,6 +48,7 @@ export class DevicesService {
     private readonly prisma: PrismaService,
     private readonly redisSecurity: RedisSecurityService,
     private readonly configService: ConfigService,
+    private readonly agentGateway: AgentGatewayService,
   ) {}
 
   async listDevices(
@@ -264,6 +267,8 @@ export class DevicesService {
       },
     });
 
+    this.agentGateway.disconnectDevice(device.id, 'REVOKED');
+
     await this.prisma.auditLog.create({
       data: {
         actorId: currentUser.sub,
@@ -285,6 +290,8 @@ export class DevicesService {
     meta: DeviceRequestMeta,
   ): Promise<{ deleted: boolean; deviceId: string }> {
     const device = await this.findOwnedDeviceOrThrow(currentUser.sub, deviceId);
+
+    this.agentGateway.disconnectDevice(device.id, 'REVOKED');
 
     await this.prisma.storageDevice.delete({
       where: { id: device.id },
@@ -353,6 +360,8 @@ export class DevicesService {
       throw error;
     }
 
+    void this.agentGateway.pushAllowedRoots(device.id);
+
     return this.getOwnedDeviceDto(currentUser.sub, device.id);
   }
 
@@ -409,6 +418,8 @@ export class DevicesService {
       data,
     });
 
+    void this.agentGateway.pushAllowedRoots(device.id);
+
     return this.getOwnedDeviceDto(currentUser.sub, device.id);
   }
 
@@ -435,7 +446,79 @@ export class DevicesService {
       where: { id: root.id },
     });
 
+    void this.agentGateway.pushAllowedRoots(device.id);
+
     return this.getOwnedDeviceDto(currentUser.sub, device.id);
+  }
+
+  async listRootEntries(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    rootId: string,
+    prefix?: string,
+  ): Promise<DeviceFileEntryDto[]> {
+    const device = await this.findOwnedDeviceOrThrow(currentUser.sub, deviceId);
+
+    const root = await this.prisma.deviceAllowedRoot.findFirst({
+      where: { id: rootId, deviceId: device.id },
+      select: { id: true },
+    });
+
+    if (!root) {
+      throw new NotFoundException({
+        code: 'DEVICE_ROOT_NOT_FOUND',
+        messageKey: 'devices.errors.rootNotFound',
+      });
+    }
+
+    let sanitizedPrefix: string | undefined;
+    if (prefix !== undefined && prefix.trim() !== '') {
+      if (/[\x00-\x1f\x7f]/.test(prefix)) {
+        throw new BadRequestException({
+          code: 'INVALID_PREFIX',
+          messageKey: 'errors.invalidInput',
+        });
+      }
+      const normalized = prefix
+        .trim()
+        .replace(/\\/g, '/')
+        .replace(/\/+/g, '/')
+        .replace(/^\/+/, '');
+      if (normalized.split('/').some((seg) => seg === '..')) {
+        throw new BadRequestException({
+          code: 'INVALID_PREFIX',
+          messageKey: 'errors.invalidInput',
+        });
+      }
+      if (normalized) {
+        sanitizedPrefix = normalized;
+      }
+    }
+
+    const entries = await this.prisma.deviceFileEntry.findMany({
+      where: {
+        deviceId: device.id,
+        rootId: root.id,
+        ...(sanitizedPrefix
+          ? { relativePath: { startsWith: sanitizedPrefix } }
+          : {}),
+      },
+      orderBy: [{ isDir: 'desc' }, { relativePath: 'asc' }],
+      take: 1000,
+    });
+
+    return entries.map((entry) => ({
+      id: entry.id,
+      deviceId: entry.deviceId,
+      rootId: entry.rootId,
+      relativePath: entry.relativePath,
+      name: entry.name,
+      isDir: entry.isDir,
+      sizeBytes: entry.sizeBytes.toString(),
+      mtimeMs: entry.mtimeMs.toString(),
+      sha256: entry.sha256,
+      updatedAt: entry.updatedAt.toISOString(),
+    }));
   }
 
   private async findOwnedDeviceOrThrow(
@@ -568,14 +651,14 @@ export class DevicesService {
       const isLocal =
         domain.startsWith('localhost') || domain.startsWith('127.0.0.1');
       const protocol = isLocal ? 'ws' : 'wss';
-      return `${protocol}://${domain}/ws/agent`;
+      return `${protocol}://${domain}/agent-ws`;
     }
 
     const port =
       this.configService.get<string>('PORT') ??
       this.configService.get<string>('FMKAL_API_PORT') ??
       '4000';
-    return `ws://localhost:${port}/ws/agent`;
+    return `ws://localhost:${port}/agent-ws`;
   }
 
   private toDeviceDto(device: StorageDeviceWithRoots): StorageDeviceDto {
