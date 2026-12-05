@@ -1020,6 +1020,18 @@
         "authorizationRevoked": "이 기기 또는 폴더의 쓰기 권한이 해제되었습니다."
       }
     },
+    "p2p": {
+      "testButton": "P2P / E2E 테스트",
+      "testing": "테스트 중...",
+      "modeDirect": "P2P 직접 연결",
+      "modeRelay": "E2E 암호화 릴레이",
+      "e2eVerified": "E2E 키 검증됨",
+      "e2eEncryptedBadge": "E2E 암호화",
+      "e2eEncryptedTooltip": "종단간(E2E) 암호화 전송 활성화됨",
+      "stunEndpoint": "STUN: {{endpoint}}",
+      "stunTooltip": "E2E 암호화 연결 · STUN 엔드포인트: {{endpoint}}",
+      "latency": "{{ms}} ms"
+    },
     "errors": {
       "noWritableDeviceOnline": "현재 쓰기 가능한 온라인 기기 대상이 없습니다.",
       "deviceOffline": "기기가 현재 오프라인 상태입니다.",

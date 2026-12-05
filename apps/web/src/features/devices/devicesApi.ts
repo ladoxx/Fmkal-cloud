@@ -7,6 +7,11 @@ import type {
   DeviceMkdirRequest,
   DeviceMoveRequest,
   DeviceOpStatus,
+  P2PAnswerResponse,
+  P2PDeviceStatusDto,
+  P2PIceCandidateRequest,
+  P2PIceConfigResponse,
+  P2POfferRequest,
   PendingDeviceOperationDto,
   PlacementPolicy,
   StorageDeviceDto,
@@ -520,4 +525,42 @@ export async function uploadToUnifiedPool(
   }
 
   return payload.data;
+}
+
+export function getP2PIceConfig(): Promise<P2PIceConfigResponse> {
+  return apiRequest<P2PIceConfigResponse>('/devices/p2p/ice-config');
+}
+
+export function getDeviceP2PStatus(
+  deviceId: string,
+): Promise<P2PDeviceStatusDto> {
+  return apiRequest<P2PDeviceStatusDto>(
+    `/devices/${encodeURIComponent(deviceId)}/p2p/status`,
+  );
+}
+
+export function negotiateP2POffer(
+  deviceId: string,
+  body: P2POfferRequest,
+): Promise<P2PAnswerResponse> {
+  return apiRequest<P2PAnswerResponse>(
+    `/devices/${encodeURIComponent(deviceId)}/p2p/offer`,
+    {
+      method: 'POST',
+      body,
+    },
+  );
+}
+
+export function sendP2PIceCandidate(
+  deviceId: string,
+  body: P2PIceCandidateRequest,
+): Promise<{ forwarded: boolean }> {
+  return apiRequest<{ forwarded: boolean }>(
+    `/devices/${encodeURIComponent(deviceId)}/p2p/ice`,
+    {
+      method: 'POST',
+      body,
+    },
+  );
 }

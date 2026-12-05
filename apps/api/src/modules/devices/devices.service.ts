@@ -12,7 +12,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
-import { createHash, randomBytes } from 'crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'crypto';
 import {
   DeviceOpStatus,
   DeviceOpType,
@@ -24,6 +24,10 @@ import {
   type DeviceAllowedRootDto,
   type DeviceBrowseResponse,
   type DeviceFileEntryDto,
+  type IceServerConfigDto,
+  type P2PAnswerResponse,
+  type P2PDeviceStatusDto,
+  type P2PIceConfigResponse,
   type PendingDeviceOperationDto,
   type PlacementPolicy,
   type StorageDeviceDto,
@@ -43,6 +47,8 @@ import type {
   CompleteDevicePairingDto,
   DeviceMkdirDto,
   DeviceMoveDto,
+  P2PIceCandidateDto,
+  P2POfferDto,
   UpdateDeviceDto,
   UpdateDeviceRootDto,
 } from './dto/devices.dto';
@@ -61,6 +67,9 @@ export interface DeviceDownloadPayload {
 const PAIRING_CODE_TTL_SEC = 300;
 const PAIRING_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const AUTO_PLACEMENT_FREE_MARGIN_BYTES = 100n * 1024n * 1024n; // 100 MiB
+const DEFAULT_STUN_URLS =
+  'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302';
+const TURN_CREDENTIAL_TTL_SEC = 3600;
 
 interface SelectedUploadTarget {
   deviceId: string;
@@ -127,6 +136,172 @@ export class DevicesService implements OnModuleInit {
     });
 
     return devices.map((device) => this.toDeviceDto(device));
+  }
+
+  getP2PIceConfig(currentUser?: AuthenticatedUser): P2PIceConfigResponse {
+    const rawStunUrls =
+      this.configService.get<string>('FMKAL_STUN_URLS') ?? DEFAULT_STUN_URLS;
+    const stunUrls = rawStunUrls
+      .split(',')
+      .map((url) => url.trim())
+      .filter(Boolean);
+
+    const iceServers: IceServerConfigDto[] = [];
+    if (stunUrls.length > 0) {
+      iceServers.push({
+        urls: stunUrls.length === 1 ? stunUrls[0] : stunUrls,
+      });
+    }
+
+    const rawTurnUrls =
+      this.configService.get<string>('FMKAL_TURN_URLS')?.trim() ?? '';
+    const turnSecret =
+      this.configService.get<string>('FMKAL_TURN_SECRET')?.trim() ?? '';
+    const turnUrls = rawTurnUrls
+      .split(',')
+      .map((url) => url.trim())
+      .filter(Boolean);
+
+    let turnEnabled = false;
+    if (turnUrls.length > 0 && turnSecret) {
+      const expiresAtUnix =
+        Math.floor(Date.now() / 1000) + TURN_CREDENTIAL_TTL_SEC;
+      const userPart = currentUser?.sub
+        ? currentUser.sub.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32)
+        : 'fmkal';
+      const username = `${expiresAtUnix}:${userPart || 'fmkal'}`;
+      const credential = createHmac('sha1', turnSecret)
+        .update(username)
+        .digest('base64');
+
+      iceServers.push({
+        urls: turnUrls.length === 1 ? turnUrls[0] : turnUrls,
+        username,
+        credential,
+      });
+      turnEnabled = true;
+    }
+
+    return {
+      iceServers,
+      stunEnabled: stunUrls.length > 0,
+      turnEnabled,
+      relayFallbackAvailable: true,
+    };
+  }
+
+  async getDeviceP2PStatus(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+  ): Promise<P2PDeviceStatusDto> {
+    const device = await this.findOwnedDeviceOrThrow(currentUser.sub, deviceId);
+    return this.agentGateway.getDeviceP2PStatus(device.id);
+  }
+
+  async negotiateP2POffer(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    dto: P2POfferDto,
+  ): Promise<P2PAnswerResponse> {
+    this.assertNotDemo(currentUser);
+    const device = await this.findOwnedDeviceOrThrow(currentUser.sub, deviceId);
+
+    if (device.status === DeviceStatus.REVOKED || device.revokedAt !== null) {
+      throw new BadRequestException({
+        code: 'DEVICE_REVOKED',
+        messageKey: 'devices.errors.deviceRevoked',
+      });
+    }
+
+    if (!this.agentGateway.isDeviceConnected(device.id)) {
+      throw new ServiceUnavailableException({
+        code: 'DEVICE_OFFLINE',
+        messageKey: 'devices.errors.deviceOffline',
+      });
+    }
+
+    const sessionId = randomUUID();
+    const iceConfig = this.getP2PIceConfig(currentUser);
+
+    try {
+      const result = await this.agentGateway.requestP2POffer(device.id, {
+        sessionId,
+        sdp: dto.sdp,
+        iceCandidates: dto.iceCandidates ?? [],
+        iceServers: iceConfig.iceServers,
+        clientEphemeralPubKey: dto.clientEphemeralPubKey,
+      });
+
+      const stunEndpoint =
+        result.stunEndpoint !== undefined
+          ? result.stunEndpoint
+          : this.agentGateway.getDeviceP2PStatus(device.id).stunEndpoint;
+
+      if (result.ok && result.directSupported && result.sdp) {
+        return {
+          sessionId,
+          deviceId: device.id,
+          directSupported: true,
+          sdp: result.sdp,
+          iceCandidates: result.iceCandidates,
+          ...(result.agentEphemeralPubKey
+            ? { agentEphemeralPubKey: result.agentEphemeralPubKey }
+            : {}),
+          stunEndpoint,
+          transportMode: 'p2p',
+        };
+      }
+
+      return {
+        sessionId,
+        deviceId: device.id,
+        directSupported: false,
+        iceCandidates: result.iceCandidates,
+        ...(result.agentEphemeralPubKey
+          ? { agentEphemeralPubKey: result.agentEphemeralPubKey }
+          : {}),
+        stunEndpoint,
+        transportMode: 'relay_fallback',
+        reason: result.reason ?? result.error ?? 'AGENT_DIRECT_P2P_UNAVAILABLE',
+      };
+    } catch (err) {
+      this.logger.warn(
+        `P2P offer negotiation fell back to relay for device ${device.id}: ${String(err)}`,
+      );
+      return {
+        sessionId,
+        deviceId: device.id,
+        directSupported: false,
+        iceCandidates: [],
+        stunEndpoint: this.agentGateway.getDeviceP2PStatus(device.id).stunEndpoint,
+        transportMode: 'relay_fallback',
+        reason: this.extractSafeOperationError(err),
+      };
+    }
+  }
+
+  async sendP2PIceCandidate(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    dto: P2PIceCandidateDto,
+  ): Promise<{ forwarded: boolean }> {
+    this.assertNotDemo(currentUser);
+    const device = await this.findOwnedDeviceOrThrow(currentUser.sub, deviceId);
+
+    if (device.status === DeviceStatus.REVOKED || device.revokedAt !== null) {
+      throw new BadRequestException({
+        code: 'DEVICE_REVOKED',
+        messageKey: 'devices.errors.deviceRevoked',
+      });
+    }
+
+    this.agentGateway.forwardP2PIceCandidate(
+      device.id,
+      dto.sessionId.trim(),
+      dto.candidate,
+    );
+
+    return { forwarded: true };
   }
 
   async createPairingCode(

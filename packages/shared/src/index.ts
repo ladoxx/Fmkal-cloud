@@ -1479,6 +1479,51 @@ export interface DeviceOperationResultDto {
   path?: string;
 }
 
+export interface IceServerConfigDto {
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}
+
+export interface P2PIceConfigResponse {
+  iceServers: IceServerConfigDto[];
+  stunEnabled: boolean;
+  turnEnabled: boolean;
+  relayFallbackAvailable: boolean;
+}
+
+export interface P2POfferRequest {
+  sdp: string;
+  iceCandidates?: string[];
+  clientEphemeralPubKey?: string;
+}
+
+export interface P2PAnswerResponse {
+  sessionId: string;
+  deviceId: string;
+  directSupported: boolean;
+  sdp?: string;
+  iceCandidates: string[];
+  agentEphemeralPubKey?: string;
+  stunEndpoint?: string | null;
+  transportMode: 'p2p' | 'relay_fallback';
+  reason?: string;
+}
+
+export interface P2PIceCandidateRequest {
+  sessionId: string;
+  candidate: string;
+}
+
+export interface P2PDeviceStatusDto {
+  deviceId: string;
+  isOnline: boolean;
+  stunEndpoint: string | null;
+  localIps: string[];
+  p2pReady: boolean;
+  e2eSupported: boolean;
+}
+
 export const DEMO_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
 export const DEMO_RESET_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 

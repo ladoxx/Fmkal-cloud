@@ -21,13 +21,19 @@ import {
 import type { IncomingMessage, Server as HttpServer } from 'http';
 import { PassThrough, type Duplex } from 'stream';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
-import { DeviceStatus, type DeviceAllowedRootDto } from '@fmkal/shared';
+import {
+  DeviceStatus,
+  type DeviceAllowedRootDto,
+  type IceServerConfigDto,
+  type P2PDeviceStatusDto,
+} from '@fmkal/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 
 const AGENT_WS_PATH = '/agent-ws';
 const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
 const AUTH_TIMEOUT_MS = 15_000;
 const RPC_TIMEOUT_MS = 30_000;
+const P2P_OFFER_TIMEOUT_MS = 15_000;
 const STREAM_TIMEOUT_MS = 120_000;
 const STREAM_CHUNK_SIZE = 524_288;
 const MAX_SNAPSHOT_ENTRIES = 10_000;
@@ -54,7 +60,22 @@ export interface AgentReadStreamResult {
   sha256?: string;
 }
 
-type RpcResponseType = 'fs.list.res' | 'fs.op.res' | 'fs.write.res';
+export interface AgentP2POfferResult {
+  ok: boolean;
+  directSupported: boolean;
+  sdp?: string;
+  iceCandidates: string[];
+  agentEphemeralPubKey?: string;
+  stunEndpoint?: string | null;
+  reason?: string;
+  error?: string;
+}
+
+type RpcResponseType =
+  | 'fs.list.res'
+  | 'fs.op.res'
+  | 'fs.write.res'
+  | 'p2p.answer';
 
 interface PendingRpcEntry {
   deviceId: string;
@@ -91,6 +112,16 @@ interface HeartbeatMessage extends AgentMessageBase {
   type: 'heartbeat';
   totalBytes?: unknown;
   freeBytes?: unknown;
+  stunEndpoint?: unknown;
+  localIps?: unknown;
+  e2eSupported?: unknown;
+}
+
+interface P2PStatusMessage extends AgentMessageBase {
+  type: 'p2p.status';
+  stunEndpoint?: unknown;
+  localIps?: unknown;
+  e2eSupported?: unknown;
 }
 
 interface IndexSnapshotEntryInput {
@@ -122,6 +153,9 @@ interface ConnectionContext {
   authenticatedDeviceId: string | null;
   authInFlight: boolean;
   authTimer: NodeJS.Timeout | null;
+  stunEndpoint: string | null;
+  localIps: string[];
+  e2eSupported: boolean;
 }
 
 @Injectable()
@@ -130,6 +164,7 @@ export class AgentGatewayService
 {
   private readonly logger = new Logger(AgentGatewayService.name);
   private readonly liveConnections = new Map<string, WebSocket>();
+  private readonly deviceContexts = new Map<string, ConnectionContext>();
   private readonly pendingAuthTimers = new Set<NodeJS.Timeout>();
   private readonly pendingRpc = new Map<string, PendingRpcEntry>();
   private readonly pendingReadStreams = new Map<
@@ -217,6 +252,7 @@ export class AgentGatewayService
       }
     }
     this.liveConnections.clear();
+    this.deviceContexts.clear();
 
     if (this.wss) {
       this.wss.close();
@@ -232,9 +268,11 @@ export class AgentGatewayService
     this.rejectPendingForDevice(deviceId, reason);
     const socket = this.liveConnections.get(deviceId);
     if (!socket) {
+      this.deviceContexts.delete(deviceId);
       return;
     }
     this.liveConnections.delete(deviceId);
+    this.deviceContexts.delete(deviceId);
     try {
       socket.close(4003, reason);
     } catch {
@@ -268,6 +306,137 @@ export class AgentGatewayService
   isDeviceConnected(deviceId: string): boolean {
     const socket = this.liveConnections.get(deviceId);
     return Boolean(socket && socket.readyState === WebSocket.OPEN);
+  }
+
+  getDeviceP2PStatus(deviceId: string): P2PDeviceStatusDto {
+    const isOnline = this.isDeviceConnected(deviceId);
+    if (!isOnline) {
+      return {
+        deviceId,
+        isOnline: false,
+        stunEndpoint: null,
+        localIps: [],
+        p2pReady: false,
+        e2eSupported: false,
+      };
+    }
+
+    const ctx = this.deviceContexts.get(deviceId);
+    const stunEndpoint = ctx?.stunEndpoint ?? null;
+    const localIps = ctx ? [...ctx.localIps] : [];
+    const e2eSupported = ctx?.e2eSupported ?? false;
+    const p2pReady = Boolean(stunEndpoint || localIps.length > 0);
+
+    return {
+      deviceId,
+      isOnline: true,
+      stunEndpoint,
+      localIps,
+      p2pReady,
+      e2eSupported,
+    };
+  }
+
+  async requestP2POffer(
+    deviceId: string,
+    payload: {
+      sessionId: string;
+      sdp: string;
+      iceCandidates: string[];
+      iceServers: IceServerConfigDto[];
+      clientEphemeralPubKey?: string;
+    },
+  ): Promise<AgentP2POfferResult> {
+    const res = await this.sendRpcRequest(
+      deviceId,
+      'p2p.answer',
+      P2P_OFFER_TIMEOUT_MS,
+      (reqId) => ({
+        type: 'p2p.offer',
+        reqId,
+        sessionId: payload.sessionId,
+        sdp: payload.sdp,
+        iceCandidates: payload.iceCandidates,
+        iceServers: payload.iceServers,
+        ...(payload.clientEphemeralPubKey
+          ? { clientEphemeralPubKey: payload.clientEphemeralPubKey }
+          : {}),
+      }),
+    );
+
+    const iceCandidates = Array.isArray(res.iceCandidates)
+      ? res.iceCandidates
+          .map((c) => {
+            if (typeof c === 'string') {
+              return c.trim();
+            }
+            if (c && typeof c === 'object' && 'candidate' in c) {
+              const cand = (c as { candidate?: unknown }).candidate;
+              return typeof cand === 'string' ? cand.trim() : '';
+            }
+            return '';
+          })
+          .filter((c) => c.length > 0)
+          .slice(0, 64)
+      : [];
+    const sdp =
+      typeof res.sdp === 'string' && res.sdp.trim().length > 0
+        ? res.sdp
+        : undefined;
+    const agentEphemeralPubKey =
+      typeof res.agentEphemeralPubKey === 'string' &&
+      res.agentEphemeralPubKey.trim().length > 0
+        ? res.agentEphemeralPubKey.trim().slice(0, 512)
+        : undefined;
+    const stunEndpoint =
+      typeof res.stunEndpoint === 'string' && res.stunEndpoint.trim().length > 0
+        ? res.stunEndpoint.trim().slice(0, 128)
+        : res.stunEndpoint === null
+          ? null
+          : undefined;
+    const reason =
+      typeof res.reason === 'string' && res.reason.trim().length > 0
+        ? res.reason.trim().slice(0, 256)
+        : undefined;
+    const error =
+      typeof res.error === 'string' && res.error.trim().length > 0
+        ? res.error.trim().slice(0, 256)
+        : undefined;
+
+    if (stunEndpoint !== undefined) {
+      const ctx = this.deviceContexts.get(deviceId);
+      if (ctx) {
+        ctx.stunEndpoint = stunEndpoint;
+      }
+    }
+
+    return {
+      ok: res.ok === true,
+      directSupported: res.directSupported === true,
+      ...(sdp !== undefined ? { sdp } : {}),
+      iceCandidates,
+      ...(agentEphemeralPubKey !== undefined ? { agentEphemeralPubKey } : {}),
+      ...(stunEndpoint !== undefined ? { stunEndpoint } : {}),
+      ...(reason !== undefined ? { reason } : {}),
+      ...(error !== undefined ? { error } : {}),
+    };
+  }
+
+  forwardP2PIceCandidate(
+    deviceId: string,
+    sessionId: string,
+    candidate: string,
+  ): void {
+    const socket = this.liveConnections.get(deviceId);
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      return;
+    }
+
+    this.sendJson(socket, {
+      type: 'p2p.ice',
+      sessionId,
+      candidate,
+    });
   }
 
   async requestList(
@@ -585,6 +754,9 @@ export class AgentGatewayService
       authenticatedDeviceId: null,
       authInFlight: false,
       authTimer: null,
+      stunEndpoint: null,
+      localIps: [],
+      e2eSupported: false,
     };
 
     const timer = setTimeout(() => {
@@ -614,6 +786,7 @@ export class AgentGatewayService
       ) {
         const deviceId = ctx.authenticatedDeviceId;
         this.liveConnections.delete(deviceId);
+        this.deviceContexts.delete(deviceId);
         this.rejectPendingForDevice(deviceId, 'SOCKET_CLOSED');
         void this.markDeviceOfflineIfOnline(deviceId);
       }
@@ -679,9 +852,17 @@ export class AgentGatewayService
       case 'heartbeat':
         await this.handleHeartbeat(
           socket,
+          ctx,
           ctx.authenticatedDeviceId,
           msg as unknown as HeartbeatMessage,
         );
+        break;
+      case 'p2p.status':
+        this.updateConnectionP2PState(ctx, msg as unknown as P2PStatusMessage);
+        this.sendJson(socket, {
+          type: 'p2p.status.ack',
+          serverTime: new Date().toISOString(),
+        });
         break;
       case 'index.snapshot':
         await this.handleIndexSnapshot(
@@ -693,6 +874,7 @@ export class AgentGatewayService
       case 'fs.list.res':
       case 'fs.op.res':
       case 'fs.write.res':
+      case 'p2p.answer':
         this.handleRpcResponse(ctx.authenticatedDeviceId, type, msg);
         break;
       case 'fs.read.chunk':
@@ -814,6 +996,7 @@ export class AgentGatewayService
       }
 
       this.liveConnections.set(device.id, socket);
+      this.deviceContexts.set(device.id, ctx);
       ctx.authenticatedDeviceId = device.id;
 
       this.sendJson(socket, {
@@ -842,9 +1025,12 @@ export class AgentGatewayService
 
   private async handleHeartbeat(
     socket: WebSocket,
+    ctx: ConnectionContext,
     deviceId: string,
     msg: HeartbeatMessage,
   ): Promise<void> {
+    this.updateConnectionP2PState(ctx, msg);
+
     const totalBytes = this.parseNonNegativeBigInt(msg.totalBytes);
     const freeBytes = this.parseNonNegativeBigInt(msg.freeBytes);
 
@@ -1550,6 +1736,50 @@ export class AgentGatewayService
       messageKey: 'devices.errors.agentError',
       details: { agentError: message },
     });
+  }
+
+  private updateConnectionP2PState(
+    ctx: ConnectionContext,
+    msg: {
+      stunEndpoint?: unknown;
+      localIps?: unknown;
+      e2eSupported?: unknown;
+    },
+  ): void {
+    if (msg.stunEndpoint !== undefined) {
+      if (msg.stunEndpoint === null) {
+        ctx.stunEndpoint = null;
+      } else if (typeof msg.stunEndpoint === 'string') {
+        const trimmed = msg.stunEndpoint.trim().slice(0, 128);
+        if (!/[\x00-\x1f\x7f]/.test(trimmed)) {
+          ctx.stunEndpoint = trimmed || null;
+        }
+      }
+    }
+
+    if (Array.isArray(msg.localIps)) {
+      const seen = new Set<string>();
+      const sanitized: string[] = [];
+      for (const rawIp of msg.localIps) {
+        if (sanitized.length >= 16) {
+          break;
+        }
+        if (typeof rawIp !== 'string') {
+          continue;
+        }
+        const trimmed = rawIp.trim().slice(0, 64);
+        if (!trimmed || /[\x00-\x1f\x7f]/.test(trimmed) || seen.has(trimmed)) {
+          continue;
+        }
+        seen.add(trimmed);
+        sanitized.push(trimmed);
+      }
+      ctx.localIps = sanitized;
+    }
+
+    if (typeof msg.e2eSupported === 'boolean') {
+      ctx.e2eSupported = msg.e2eSupported;
+    }
   }
 
   private clearAuthTimer(ctx: ConnectionContext): void {

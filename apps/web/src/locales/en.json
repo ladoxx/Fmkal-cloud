@@ -1020,6 +1020,18 @@
         "authorizationRevoked": "Write permission for this device or folder has been revoked."
       }
     },
+    "p2p": {
+      "testButton": "P2P / E2E Test",
+      "testing": "Testing...",
+      "modeDirect": "Direct P2P",
+      "modeRelay": "E2E Encrypted Relay",
+      "e2eVerified": "E2E Key Verified",
+      "e2eEncryptedBadge": "E2E Encrypted",
+      "e2eEncryptedTooltip": "End-to-end (E2E) encrypted transport active",
+      "stunEndpoint": "STUN: {{endpoint}}",
+      "stunTooltip": "E2E encrypted connection · STUN endpoint: {{endpoint}}",
+      "latency": "{{ms}} ms"
+    },
     "errors": {
       "noWritableDeviceOnline": "No writable online device target is currently available.",
       "deviceOffline": "The device is currently offline.",

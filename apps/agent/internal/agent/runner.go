@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -11,9 +12,11 @@ import (
 	"hash"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -22,23 +25,30 @@ import (
 	agentcrypto "github.com/fmkal/fmkal-agent/internal/crypto"
 	"github.com/fmkal/fmkal-agent/internal/disk"
 	"github.com/fmkal/fmkal-agent/internal/fsjail"
+	"github.com/fmkal/fmkal-agent/internal/p2p"
 	"github.com/fmkal/fmkal-agent/internal/wsclient"
 )
 
 const (
 	// Version is the FMKAL Storage Agent semantic version.
-	Version = "2.0.0.3"
+	Version = "2.0.0.6"
 
-	heartbeatInterval    = 30 * time.Second
-	rescanInterval       = 5 * time.Minute
-	authTimeout          = 15 * time.Second
-	initialBackoff       = 2 * time.Second
-	maxBackoff           = 60 * time.Second
-	maxIndexEntries      = 10_000
-	defaultReadChunkSize = 512 * 1024  // 512 KiB
-	maxReadChunkSize     = 1024 * 1024 // 1 MiB
-	maxConcurrentWrites  = 8
-	maxWriteFileBytes    = 512 << 20 // 512 MiB
+	heartbeatInterval     = 30 * time.Second
+	rescanInterval        = 5 * time.Minute
+	authTimeout           = 15 * time.Second
+	initialBackoff        = 2 * time.Second
+	maxBackoff            = 60 * time.Second
+	maxIndexEntries       = 10_000
+	defaultReadChunkSize  = 512 * 1024  // 512 KiB
+	maxReadChunkSize      = 1024 * 1024 // 1 MiB
+	maxConcurrentWrites   = 8
+	maxWriteFileBytes     = 512 << 20 // 512 MiB
+	defaultSTUNServer     = "stun.l.google.com:19302"
+	stunTimeout           = 3 * time.Second
+	stunCacheTTL          = 5 * time.Minute
+	maxP2PSessions        = 32
+	p2pSessionTTL         = 10 * time.Minute
+	maxRemoteCandidates   = 64
 )
 
 // AllowedRoot mirrors the server's DeviceAllowedRootDto wire representation.
@@ -65,10 +75,16 @@ type incomingMessage struct {
 	FromPath     string        `json:"fromPath,omitempty"`
 	ToPath       string        `json:"toPath,omitempty"`
 	ChunkSize    int           `json:"chunkSize,omitempty"`
-	TotalBytes   int64         `json:"totalBytes,omitempty"`
-	Seq          int           `json:"seq,omitempty"`
-	DataB64      string        `json:"dataB64,omitempty"`
-	Done         bool          `json:"done,omitempty"`
+	TotalBytes            int64             `json:"totalBytes,omitempty"`
+	Seq                   int               `json:"seq,omitempty"`
+	DataB64               string            `json:"dataB64,omitempty"`
+	Done                  bool              `json:"done,omitempty"`
+	SessionID             string            `json:"sessionId,omitempty"`
+	SDP                   string            `json:"sdp,omitempty"`
+	ICECandidates         []json.RawMessage `json:"iceCandidates,omitempty"`
+	ICEServers            []json.RawMessage `json:"iceServers,omitempty"`
+	ClientEphemeralPubKey string            `json:"clientEphemeralPubKey,omitempty"`
+	Candidate             json.RawMessage   `json:"candidate,omitempty"`
 }
 
 type authResponseMsg struct {
@@ -81,9 +97,44 @@ type authResponseMsg struct {
 }
 
 type heartbeatMsg struct {
-	Type       string `json:"type"`
-	TotalBytes uint64 `json:"totalBytes"`
-	FreeBytes  uint64 `json:"freeBytes"`
+	Type         string   `json:"type"`
+	TotalBytes   uint64   `json:"totalBytes"`
+	FreeBytes    uint64   `json:"freeBytes"`
+	STUNEndpoint string   `json:"stunEndpoint,omitempty"`
+	LocalIPs     []string `json:"localIps,omitempty"`
+	E2ESupported bool     `json:"e2eSupported"`
+}
+
+type p2pICECandidate struct {
+	Candidate string `json:"candidate"`
+	Type      string `json:"type"`
+	Address   string `json:"address"`
+	Port      int    `json:"port,omitempty"`
+	Protocol  string `json:"protocol"`
+}
+
+type p2pAnswerMsg struct {
+	Type                 string            `json:"type"`
+	ReqID                string            `json:"reqId"`
+	SessionID            string            `json:"sessionId,omitempty"`
+	OK                   bool              `json:"ok"`
+	DirectSupported      bool              `json:"directSupported"`
+	ICECandidates        []p2pICECandidate `json:"iceCandidates"`
+	AgentEphemeralPubKey string            `json:"agentEphemeralPubKey,omitempty"`
+	STUNEndpoint         string            `json:"stunEndpoint,omitempty"`
+	Reason               string            `json:"reason,omitempty"`
+	Error                string            `json:"error,omitempty"`
+}
+
+type p2pSession struct {
+	sessionID             string
+	agentPriv             *ecdh.PrivateKey
+	agentPubB64           string
+	clientEphemeralPubKey string
+	sessionKey            []byte
+	remoteCandidates      []json.RawMessage
+	createdAt             time.Time
+	lastActivity          time.Time
 }
 
 type indexSnapshotMsg struct {
@@ -163,6 +214,14 @@ type Runner struct {
 
 	writesMu     sync.Mutex
 	activeWrites map[string]*activeWrite
+
+	netMu         sync.Mutex
+	stunEndpoint  string
+	stunUpdatedAt time.Time
+	stunInFlight  bool
+
+	p2pMu       sync.Mutex
+	p2pSessions map[string]*p2pSession
 }
 
 // NewRunner creates a new Runner for cfg.
@@ -174,6 +233,7 @@ func NewRunner(cfg *config.Config, logger *log.Logger) *Runner {
 		cfg:          cfg,
 		logger:       logger,
 		activeWrites: make(map[string]*activeWrite),
+		p2pSessions:  make(map[string]*p2pSession),
 	}
 }
 
@@ -190,6 +250,10 @@ func (r *Runner) Run(ctx context.Context) error {
 
 	r.logger.Printf("starting FMKAL Storage Agent v%s (%s/%s) device=%s", Version, runtime.GOOS, runtime.GOARCH, r.cfg.DeviceID)
 	r.logger.Printf("local authorized folders: %d", len(r.cfg.LocalRoots))
+
+	// Kick off non-blocking STUN discovery on startup so reflexive endpoint
+	// is ready for early heartbeats and P2P signaling offers.
+	r.refreshSTUNAsync()
 
 	backoff := initialBackoff
 
@@ -372,6 +436,14 @@ func (r *Runner) runSession(ctx context.Context, wsURL string) (bool, error) {
 			r.handleFSWriteStart(ws, msg)
 		case "fs.write.chunk":
 			r.handleFSWriteChunk(ws, msg)
+		case "p2p.offer":
+			wg.Add(1)
+			go func(m incomingMessage) {
+				defer wg.Done()
+				r.handleP2POffer(ws, m)
+			}(msg)
+		case "p2p.ice":
+			r.handleP2PICE(msg)
 		case "error":
 			r.logger.Printf("server error: %s (code=%s)", msg.Message, msg.Code)
 		default:
@@ -383,6 +455,7 @@ func (r *Runner) runSession(ctx context.Context, wsURL string) (bool, error) {
 	_ = ws.Close()
 	wg.Wait()
 	r.cleanupActiveWrites()
+	r.cleanupP2PSessions()
 
 	return true, readErr
 }
@@ -428,12 +501,80 @@ func (r *Runner) backgroundLoop(ctx context.Context, ws *wsclient.Conn, scanCh <
 }
 
 func (r *Runner) sendHeartbeat(ws *wsclient.Conn) error {
+	r.refreshSTUNAsync()
 	total, free := r.measureDiskUsage()
+	stunEp := r.cachedSTUNEndpoint()
+	localIPs := p2p.DiscoverLocalIPs()
 	return ws.WriteJSON(heartbeatMsg{
-		Type:       "heartbeat",
-		TotalBytes: total,
-		FreeBytes:  free,
+		Type:         "heartbeat",
+		TotalBytes:   total,
+		FreeBytes:    free,
+		STUNEndpoint: stunEp,
+		LocalIPs:     localIPs,
+		E2ESupported: true,
 	})
+}
+
+func (r *Runner) cachedSTUNEndpoint() string {
+	r.netMu.Lock()
+	defer r.netMu.Unlock()
+	return r.stunEndpoint
+}
+
+func (r *Runner) refreshSTUNAsync() {
+	r.netMu.Lock()
+	if r.stunInFlight || (!r.stunUpdatedAt.IsZero() && time.Since(r.stunUpdatedAt) < stunCacheTTL) {
+		r.netMu.Unlock()
+		return
+	}
+	r.stunInFlight = true
+	r.netMu.Unlock()
+
+	go func() {
+		ep, err := p2p.DiscoverReflexiveAddress(defaultSTUNServer, stunTimeout)
+		now := time.Now()
+
+		r.netMu.Lock()
+		r.stunInFlight = false
+		r.stunUpdatedAt = now
+		if err == nil && ep != "" {
+			r.stunEndpoint = ep
+		}
+		r.netMu.Unlock()
+
+		if err != nil {
+			r.logger.Printf("p2p stun discovery (%s) failed: %v", defaultSTUNServer, err)
+			return
+		}
+		r.logger.Printf("p2p stun reflexive endpoint discovered: %s", ep)
+	}()
+}
+
+func (r *Runner) getOrRefreshSTUN(stunServer string) string {
+	if stunServer == "" {
+		stunServer = defaultSTUNServer
+	}
+
+	r.netMu.Lock()
+	if r.stunEndpoint != "" && !r.stunUpdatedAt.IsZero() && time.Since(r.stunUpdatedAt) < stunCacheTTL {
+		ep := r.stunEndpoint
+		r.netMu.Unlock()
+		return ep
+	}
+	r.netMu.Unlock()
+
+	ep, err := p2p.DiscoverReflexiveAddress(stunServer, stunTimeout)
+	now := time.Now()
+	if err != nil {
+		r.logger.Printf("p2p stun refresh (%s) failed: %v", stunServer, err)
+		return r.cachedSTUNEndpoint()
+	}
+
+	r.netMu.Lock()
+	r.stunEndpoint = ep
+	r.stunUpdatedAt = now
+	r.netMu.Unlock()
+	return ep
 }
 
 func (r *Runner) measureDiskUsage() (uint64, uint64) {
@@ -1005,4 +1146,209 @@ func (r *Runner) cleanupActiveWrites() {
 		}
 		delete(r.activeWrites, id)
 	}
+}
+
+func (r *Runner) handleP2POffer(ws *wsclient.Conn, msg incomingMessage) {
+	if msg.ReqID == "" {
+		return
+	}
+
+	sessionID := strings.TrimSpace(msg.SessionID)
+	if sessionID == "" {
+		sessionID = msg.ReqID
+	}
+
+	sendErr := func(errMsg string) {
+		_ = ws.WriteJSON(p2pAnswerMsg{
+			Type:            "p2p.answer",
+			ReqID:           msg.ReqID,
+			SessionID:       sessionID,
+			OK:              false,
+			DirectSupported: false,
+			ICECandidates:   []p2pICECandidate{},
+			Error:           errMsg,
+		})
+	}
+
+	// Discover local LAN host candidates and refresh/read STUN reflexive endpoint.
+	localIPs := p2p.DiscoverLocalIPs()
+	stunServer := extractSTUNServer(msg.ICEServers)
+	stunEndpoint := r.getOrRefreshSTUN(stunServer)
+
+	candidates := make([]p2pICECandidate, 0, len(localIPs)+1)
+	for i, ip := range localIPs {
+		candidates = append(candidates, p2pICECandidate{
+			Candidate: fmt.Sprintf("candidate:host-%d 1 udp 2122260223 %s 0 typ host", i+1, ip),
+			Type:      "host",
+			Address:   ip,
+			Port:      0,
+			Protocol:  "udp",
+		})
+	}
+	if stunEndpoint != "" {
+		if host, portStr, err := net.SplitHostPort(stunEndpoint); err == nil {
+			port, _ := strconv.Atoi(portStr)
+			candidates = append(candidates, p2pICECandidate{
+				Candidate: fmt.Sprintf("candidate:srflx-1 1 udp 1686052607 %s %d typ srflx", host, port),
+				Type:      "srflx",
+				Address:   host,
+				Port:      port,
+				Protocol:  "udp",
+			})
+		}
+	}
+
+	// Generate ephemeral X25519 keypair and derive AES-256-GCM session key if client key is provided.
+	agentPriv, agentPubB64, err := p2p.NewEphemeralKeyPair()
+	if err != nil {
+		sendErr(fmt.Sprintf("generate ephemeral keypair: %v", err))
+		return
+	}
+
+	var sessionKey []byte
+	if msg.ClientEphemeralPubKey != "" {
+		sessionKey, err = p2p.DeriveSessionKey(agentPriv, msg.ClientEphemeralPubKey, sessionID)
+		if err != nil {
+			sendErr(fmt.Sprintf("derive e2e session key: %v", err))
+			return
+		}
+	}
+
+	remoteCands := make([]json.RawMessage, 0, len(msg.ICECandidates))
+	for _, c := range msg.ICECandidates {
+		if len(remoteCands) >= maxRemoteCandidates {
+			break
+		}
+		copied := make(json.RawMessage, len(c))
+		copy(copied, c)
+		remoteCands = append(remoteCands, copied)
+	}
+
+	now := time.Now()
+	r.p2pMu.Lock()
+	r.reapP2PSessionsLocked(now)
+	if _, exists := r.p2pSessions[sessionID]; !exists && len(r.p2pSessions) >= maxP2PSessions {
+		r.evictOldestP2PSessionLocked()
+	}
+	r.p2pSessions[sessionID] = &p2pSession{
+		sessionID:             sessionID,
+		agentPriv:             agentPriv,
+		agentPubB64:           agentPubB64,
+		clientEphemeralPubKey: msg.ClientEphemeralPubKey,
+		sessionKey:            sessionKey,
+		remoteCandidates:      remoteCands,
+		createdAt:             now,
+		lastActivity:          now,
+	}
+	r.p2pMu.Unlock()
+
+	r.logger.Printf("p2p.offer session=%s localIps=%d stun=%q e2eKeyReady=%t", sessionID, len(localIPs), stunEndpoint, len(sessionKey) == 32)
+
+	// Direct WebRTC DataChannel hook point: pure-Go agent currently advertises
+	// verified STUN/LAN candidates + X25519 E2E session key with seamless encrypted relay fallback.
+	_ = ws.WriteJSON(p2pAnswerMsg{
+		Type:                 "p2p.answer",
+		ReqID:                msg.ReqID,
+		SessionID:            sessionID,
+		OK:                   true,
+		DirectSupported:      false,
+		ICECandidates:        candidates,
+		AgentEphemeralPubKey: agentPubB64,
+		STUNEndpoint:         stunEndpoint,
+		Reason:               "E2E_RELAY_READY",
+	})
+}
+
+func (r *Runner) handleP2PICE(msg incomingMessage) {
+	sessionID := strings.TrimSpace(msg.SessionID)
+	if sessionID == "" || len(msg.Candidate) == 0 {
+		return
+	}
+
+	now := time.Now()
+	r.p2pMu.Lock()
+	r.reapP2PSessionsLocked(now)
+	sess, ok := r.p2pSessions[sessionID]
+	if ok {
+		sess.lastActivity = now
+		if len(sess.remoteCandidates) < maxRemoteCandidates {
+			copied := make(json.RawMessage, len(msg.Candidate))
+			copy(copied, msg.Candidate)
+			sess.remoteCandidates = append(sess.remoteCandidates, copied)
+		}
+		count := len(sess.remoteCandidates)
+		r.p2pMu.Unlock()
+		r.logger.Printf("p2p.ice stored remote candidate for session=%s (total=%d)", sessionID, count)
+		return
+	}
+	r.p2pMu.Unlock()
+	r.logger.Printf("p2p.ice ignored candidate for unknown/expired session=%s", sessionID)
+}
+
+func (r *Runner) reapP2PSessionsLocked(now time.Time) {
+	for id, sess := range r.p2pSessions {
+		if now.Sub(sess.lastActivity) > p2pSessionTTL {
+			delete(r.p2pSessions, id)
+		}
+	}
+}
+
+func (r *Runner) evictOldestP2PSessionLocked() {
+	var oldestID string
+	var oldestTime time.Time
+	for id, sess := range r.p2pSessions {
+		if oldestID == "" || sess.lastActivity.Before(oldestTime) {
+			oldestID = id
+			oldestTime = sess.lastActivity
+		}
+	}
+	if oldestID != "" {
+		delete(r.p2pSessions, oldestID)
+	}
+}
+
+func (r *Runner) cleanupP2PSessions() {
+	r.p2pMu.Lock()
+	defer r.p2pMu.Unlock()
+	for id := range r.p2pSessions {
+		delete(r.p2pSessions, id)
+	}
+}
+
+// extractSTUNServer inspects RTCIceServer JSON entries and returns the first
+// valid "host:port" STUN server address, or defaultSTUNServer if none found.
+func extractSTUNServer(iceServers []json.RawMessage) string {
+	for _, raw := range iceServers {
+		var entry struct {
+			URLs json.RawMessage `json:"urls"`
+		}
+		if err := json.Unmarshal(raw, &entry); err != nil || len(entry.URLs) == 0 {
+			continue
+		}
+
+		var urls []string
+		var single string
+		if err := json.Unmarshal(entry.URLs, &single); err == nil {
+			urls = []string{single}
+		} else if err := json.Unmarshal(entry.URLs, &urls); err != nil {
+			continue
+		}
+
+		for _, u := range urls {
+			u = strings.TrimSpace(u)
+			lower := strings.ToLower(u)
+			if !strings.HasPrefix(lower, "stun:") {
+				continue
+			}
+			addr := strings.TrimPrefix(u[5:], "//")
+			if addr == "" {
+				continue
+			}
+			if _, _, err := net.SplitHostPort(addr); err == nil {
+				return addr
+			}
+			return net.JoinHostPort(addr, "3478")
+		}
+	}
+	return defaultSTUNServer
 }

@@ -16,9 +16,11 @@ import {
   Pencil,
   Plus,
   Power,
+  Radio,
   RefreshCw,
   Server,
   ShieldAlert,
+  ShieldCheck,
   Terminal,
   Trash2,
   Unlock,
@@ -59,6 +61,8 @@ import {
 } from './devicesApi';
 import { DeviceFileBrowserModal } from './DeviceFileBrowserModal';
 import { PendingOperationsPanel } from './PendingOperationsPanel';
+import { probeDeviceP2PConnection } from './p2pClient';
+import type { P2PProbeResult } from './p2pClient';
 
 interface AddFolderFormState {
   readonly open: boolean;
@@ -196,6 +200,14 @@ export function DevicesPage() {
     readonly root: DeviceAllowedRootDto;
   } | null>(null);
   const [opsRefreshSignal, setOpsRefreshSignal] = useState<number>(0);
+
+  // Per-device P2P / E2E probe state
+  const [p2pProbingIds, setP2pProbingIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [p2pResults, setP2pResults] = useState<Record<string, P2PProbeResult>>(
+    {},
+  );
 
   const resolveError = useCallback(
     (error: unknown): string => {
@@ -551,6 +563,27 @@ export function DevicesPage() {
     }
   };
 
+  const handleProbeP2P = useCallback(async (deviceId: string): Promise<void> => {
+    setP2pProbingIds((prev) => {
+      const next = new Set(prev);
+      next.add(deviceId);
+      return next;
+    });
+    try {
+      const result = await probeDeviceP2PConnection(deviceId);
+      setP2pResults((prev) => ({
+        ...prev,
+        [deviceId]: result,
+      }));
+    } finally {
+      setP2pProbingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(deviceId);
+        return next;
+      });
+    }
+  }, []);
+
   const getStorageModeLabel = (mode: DeviceStorageMode): string => {
     switch (mode) {
       case DeviceStorageMode.DEVICE_ONLY:
@@ -755,6 +788,8 @@ export function DevicesPage() {
             const isBusy = busyDeviceIds.has(device.id);
             const isEditing = editingDeviceId === device.id;
             const addForm = getAddForm(device.id);
+            const isP2PProbing = p2pProbingIds.has(device.id);
+            const p2pResult = p2pResults[device.id];
 
             const totalBytesNum = device.totalBytes
               ? Number(device.totalBytes)
@@ -1198,32 +1233,93 @@ export function DevicesPage() {
                     )}
                   </div>
 
+                  {/* Inline P2P / E2E Probe Result */}
+                  {isOnline && p2pResult && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border shrink-0 ${
+                            p2pResult.transportMode === 'p2p'
+                              ? 'bg-[var(--fmkal-accent-emerald-soft)] border-[var(--fmkal-accent-emerald)]/40 text-[var(--fmkal-accent-emerald)]'
+                              : 'bg-[var(--fmkal-accent-electric-soft)] border-[var(--fmkal-accent-electric)]/40 text-[var(--fmkal-accent-electric)]'
+                          }`}
+                        >
+                          <Radio size={11} aria-hidden="true" />
+                          {p2pResult.transportMode === 'p2p'
+                            ? t('devices.p2p.modeDirect')
+                            : t('devices.p2p.modeRelay')}
+                        </span>
+
+                        {p2pResult.e2eVerified && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium border bg-[var(--fmkal-accent-emerald-soft)] border-[var(--fmkal-accent-emerald)]/35 text-[var(--fmkal-accent-emerald)] shrink-0">
+                            <ShieldCheck size={11} aria-hidden="true" />
+                            {t('devices.p2p.e2eVerified')}
+                          </span>
+                        )}
+
+                        {p2pResult.stunEndpoint && (
+                          <span
+                            className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-mono bg-[var(--fmkal-surface-glass)] border border-[var(--fmkal-border-subtle)] text-[var(--fmkal-text-secondary)] truncate max-w-[220px]"
+                            title={p2pResult.stunEndpoint}
+                          >
+                            {t('devices.p2p.stunEndpoint', {
+                              endpoint: p2pResult.stunEndpoint,
+                            })}
+                          </span>
+                        )}
+                      </div>
+
+                      <span className="inline-flex items-center font-mono text-[11px] font-medium text-[var(--fmkal-text-muted)] shrink-0">
+                        {t('devices.p2p.latency', { ms: p2pResult.latencyMs })}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Card Footer Actions */}
-                  <div className="pt-3 border-t border-[var(--fmkal-surface-divider)] flex flex-wrap items-center justify-end gap-2">
-                    {!isRevoked && (
+                  <div className="pt-3 border-t border-[var(--fmkal-surface-divider)] flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {isOnline && (
+                        <GlassButton
+                          variant="glass"
+                          size="sm"
+                          loading={isP2PProbing}
+                          disabled={isDemo || isBusy}
+                          onClick={() => void handleProbeP2P(device.id)}
+                          leftIcon={<Radio size={14} aria-hidden="true" />}
+                        >
+                          {isP2PProbing
+                            ? t('devices.p2p.testing')
+                            : t('devices.p2p.testButton')}
+                        </GlassButton>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {!isRevoked && (
+                        <GlassButton
+                          variant="glass"
+                          size="sm"
+                          disabled={isDemo || isBusy}
+                          onClick={() =>
+                            setConfirmAction({ type: 'revoke', device })
+                          }
+                          leftIcon={<Ban size={14} aria-hidden="true" />}
+                        >
+                          {t('devices.revokeAction')}
+                        </GlassButton>
+                      )}
                       <GlassButton
-                        variant="glass"
+                        variant="danger"
                         size="sm"
                         disabled={isDemo || isBusy}
                         onClick={() =>
-                          setConfirmAction({ type: 'revoke', device })
+                          setConfirmAction({ type: 'delete', device })
                         }
-                        leftIcon={<Ban size={14} aria-hidden="true" />}
+                        leftIcon={<Trash2 size={14} aria-hidden="true" />}
                       >
-                        {t('devices.revokeAction')}
+                        {t('devices.deleteAction')}
                       </GlassButton>
-                    )}
-                    <GlassButton
-                      variant="danger"
-                      size="sm"
-                      disabled={isDemo || isBusy}
-                      onClick={() =>
-                        setConfirmAction({ type: 'delete', device })
-                      }
-                      leftIcon={<Trash2 size={14} aria-hidden="true" />}
-                    >
-                      {t('devices.deleteAction')}
-                    </GlassButton>
+                    </div>
                   </div>
                 </div>
               </AmbientGlowCard>

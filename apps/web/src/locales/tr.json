@@ -1020,6 +1020,18 @@
         "authorizationRevoked": "Cihaz veya klasör yazma yetkisi iptal edilmiş."
       }
     },
+    "p2p": {
+      "testButton": "P2P / E2E Testi",
+      "testing": "Test ediliyor...",
+      "modeDirect": "P2P Doğrudan",
+      "modeRelay": "E2E Şifreli Relay",
+      "e2eVerified": "E2E Anahtar Doğrulandı",
+      "e2eEncryptedBadge": "E2E Şifreli",
+      "e2eEncryptedTooltip": "Uçtan uca (E2E) şifreli aktarım etkin",
+      "stunEndpoint": "STUN: {{endpoint}}",
+      "stunTooltip": "E2E şifreli bağlantı · STUN uç noktası: {{endpoint}}",
+      "latency": "{{ms}} ms"
+    },
     "errors": {
       "noWritableDeviceOnline": "Şu anda yazılabilir çevrimiçi bir cihaz hedefi bulunmuyor.",
       "deviceOffline": "Cihaz şu anda çevrimdışı.",

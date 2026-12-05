@@ -17,6 +17,7 @@ import {
   Lock,
   Pencil,
   RefreshCw,
+  ShieldCheck,
   Trash2,
   Upload,
   Wifi,
@@ -28,6 +29,7 @@ import type {
   DeviceAllowedRootDto,
   DeviceBrowseResponse,
   DeviceFileEntryDto,
+  P2PDeviceStatusDto,
   StorageDeviceDto,
 } from '@fmkal/shared';
 import { GlassButton, GlassInput, useToast } from '../../design-system';
@@ -37,6 +39,7 @@ import {
   browseDeviceRoot,
   deleteFromDeviceRoot,
   downloadFromDeviceRoot,
+  getDeviceP2PStatus,
   mkdirInDeviceRoot,
   moveInDeviceRoot,
   uploadToDeviceRoot,
@@ -164,6 +167,9 @@ export function DeviceFileBrowserModal({
   // Download tracking
   const [downloadingPath, setDownloadingPath] = useState<string | null>(null);
 
+  // Background P2P / E2E status
+  const [p2pStatus, setP2pStatus] = useState<P2PDeviceStatusDto | null>(null);
+
   const resolveError = useCallback(
     (error: unknown): string => {
       const fallback = t('common.errorGeneric');
@@ -203,6 +209,29 @@ export function DeviceFileBrowserModal({
     setNewFolderName('');
     void loadDirectory(currentPath, false);
   }, [currentPath, loadDirectory]);
+
+  // Fetch P2P / E2E transport status in the background when opening an online device
+  useEffect(() => {
+    if (device.status !== DeviceStatus.ONLINE) {
+      setP2pStatus(null);
+      return;
+    }
+
+    let cancelled = false;
+    void getDeviceP2PStatus(device.id)
+      .then((status) => {
+        if (!cancelled) {
+          setP2pStatus(status);
+        }
+      })
+      .catch(() => {
+        // Non-blocking background status check
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [device.id, device.status]);
 
   // Escape key closes active inline edit first, otherwise closes modal
   useEffect(() => {
@@ -606,6 +635,23 @@ export function DeviceFileBrowserModal({
                     ? t('devices.statusOnline')
                     : t('devices.statusOffline')}
                 </span>
+
+                {/* E2E Encrypted Transport Pill */}
+                {effectiveIsOnline && p2pStatus?.e2eSupported && (
+                  <span
+                    title={
+                      p2pStatus.stunEndpoint
+                        ? t('devices.p2p.stunTooltip', {
+                            endpoint: p2pStatus.stunEndpoint,
+                          })
+                        : t('devices.p2p.e2eEncryptedTooltip')
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border bg-[var(--fmkal-accent-electric-soft)] border-[var(--fmkal-accent-electric)]/35 text-[var(--fmkal-accent-electric)] shrink-0"
+                  >
+                    <ShieldCheck size={11} aria-hidden="true" />
+                    {t('devices.p2p.e2eEncryptedBadge')}
+                  </span>
+                )}
 
                 {/* Read-Only Badge */}
                 {effectiveIsReadOnly && (

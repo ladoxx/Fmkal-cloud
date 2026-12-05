@@ -1,4 +1,6 @@
 import {
+  ArrayMaxSize,
+  IsArray,
   IsBoolean,
   IsEnum,
   IsNotEmpty,
@@ -15,6 +17,8 @@ import {
   type CompleteDevicePairingRequest,
   type DeviceMkdirRequest,
   type DeviceMoveRequest,
+  type P2PIceCandidateRequest,
+  type P2POfferRequest,
   type UpdateDeviceRequest,
   type UpdateDeviceRootRequest,
 } from '@fmkal/shared';
@@ -129,4 +133,36 @@ export class DeviceMoveDto implements DeviceMoveRequest {
   @IsNotEmpty()
   @MaxLength(1024)
   toPath!: string;
+}
+
+export class P2POfferDto implements P2POfferRequest {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(65536)
+  sdp!: string;
+
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(64)
+  @IsString({ each: true })
+  @MaxLength(2048, { each: true })
+  iceCandidates?: string[];
+
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(512)
+  clientEphemeralPubKey?: string;
+}
+
+export class P2PIceCandidateDto implements P2PIceCandidateRequest {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  sessionId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(2048)
+  candidate!: string;
 }

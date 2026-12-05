@@ -26,6 +26,9 @@ import type {
   CreatePairingCodeResponse,
   DeviceBrowseResponse,
   DeviceFileEntryDto,
+  P2PAnswerResponse,
+  P2PDeviceStatusDto,
+  P2PIceConfigResponse,
   PendingDeviceOperationDto,
   StorageDeviceDto,
   UnifiedFilesResponse,
@@ -43,6 +46,8 @@ import {
   CompleteDevicePairingDto,
   DeviceMkdirDto,
   DeviceMoveDto,
+  P2PIceCandidateDto,
+  P2POfferDto,
   UpdateDeviceDto,
   UpdateDeviceRootDto,
 } from './dto/devices.dto';
@@ -207,6 +212,19 @@ export class DevicesController {
     };
   }
 
+  @Get('p2p/ice-config')
+  @UseGuards(JwtAuthGuard)
+  getP2PIceConfig(
+    @CurrentUser() user: AuthenticatedUser,
+  ): ApiResponse<P2PIceConfigResponse> {
+    const data = this.devicesService.getP2PIceConfig(user);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
   @Patch(':id')
   @UseGuards(JwtAuthGuard)
   async updateDevice(
@@ -253,6 +271,62 @@ export class DevicesController {
       user,
       deviceId,
       extractRequestMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Get(':id/p2p/status')
+  @UseGuards(JwtAuthGuard)
+  async getDeviceP2PStatus(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+  ): Promise<ApiResponse<P2PDeviceStatusDto>> {
+    const data = await this.devicesService.getDeviceP2PStatus(user, deviceId);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post(':id/p2p/offer')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { ttl: 60_000, limit: 15 } })
+  async negotiateP2POffer(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Body() dto: P2POfferDto,
+  ): Promise<ApiResponse<P2PAnswerResponse>> {
+    const data = await this.devicesService.negotiateP2POffer(
+      user,
+      deviceId,
+      dto,
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post(':id/p2p/ice')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { ttl: 60_000, limit: 60 } })
+  async sendP2PIceCandidate(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Body() dto: P2PIceCandidateDto,
+  ): Promise<ApiResponse<{ forwarded: boolean }>> {
+    const data = await this.devicesService.sendP2PIceCandidate(
+      user,
+      deviceId,
+      dto,
     );
     return {
       success: true,
