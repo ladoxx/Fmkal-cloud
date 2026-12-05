@@ -473,6 +473,7 @@ export function App() {
                 selectedFolderId: folderId,
               })
             }
+            onOpenDevices={() => handleNavigate('devices')}
           />
         ) : activeNav === 'devices' ? (
           <DevicesPage />

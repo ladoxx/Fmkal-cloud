@@ -36,8 +36,10 @@ import {
   FolderOpen,
   FolderPlus,
   FolderUp,
+  HardDrive,
   History,
   Info,
+  Layers,
   LayoutGrid,
   Link2,
   List,
@@ -73,6 +75,7 @@ import type {
 } from '../../design-system';
 import { isApiError } from '../../lib/apiClient';
 import { useAuth } from '../../stores/authStore';
+import { UnifiedDevicesFilesView } from '../devices/UnifiedDevicesFilesView';
 import { fetchPhotoThumbnailUrl } from '../photos/photosApi';
 import {
   createPublicLink,
@@ -99,6 +102,7 @@ import {
 } from './filesApi';
 import type { TrashItemType } from './filesApi';
 
+type StorageViewMode = 'unified' | 'classic';
 type FileTab = 'all' | 'favorites' | 'trash';
 type ViewMode = 'list' | 'grid';
 type PreviewKind = 'image' | 'pdf' | 'text' | 'audio' | 'video' | 'unsupported';
@@ -393,6 +397,7 @@ function renderFileTypeIcon(file: FileItemDto, size = 18): ReactNode {
 export interface FileManagerPageProps {
   readonly initialFolderId?: string | null;
   readonly onFolderChange?: (folderId: string | null) => void;
+  readonly onOpenDevices?: () => void;
 }
 
 interface QuickShareTarget {
@@ -417,11 +422,17 @@ const SHARE_PERMISSIONS: readonly AclPermission[] = [
 export function FileManagerPage({
   initialFolderId = null,
   onFolderChange,
+  onOpenDevices,
 }: FileManagerPageProps = {}) {
   const { t, i18n } = useTranslation();
   const { user, refreshProfile } = useAuth();
   const { showToast } = useToast();
   const isDemo = user?.role === UserRole.DEMO;
+
+  // Top-level storage mode switcher (v2 Distributed Pool vs Classic Server Storage)
+  const [storageViewMode, setStorageViewMode] = useState<StorageViewMode>(() =>
+    isDemo || initialFolderId ? 'classic' : 'unified',
+  );
 
   // Navigation & view state
   const [activeTab, setActiveTab] = useState<FileTab>('all');
@@ -436,6 +447,7 @@ export function FileManagerPage({
   useEffect(() => {
     setCurrentFolderId(initialFolderId ?? null);
     if (initialFolderId) {
+      setStorageViewMode('classic');
       setActiveTab('all');
     }
   }, [initialFolderId]);
@@ -541,7 +553,7 @@ export function FileManagerPage({
       input.setAttribute('webkitdirectory', '');
       input.setAttribute('directory', '');
     }
-  }, []);
+  }, [storageViewMode]);
 
   // Debounce search input
   useEffect(() => {
@@ -624,9 +636,12 @@ export function FileManagerPage({
   }, [activeTab, currentFolderId, debouncedSearch, resolveError]);
 
   useEffect(() => {
+    if (storageViewMode !== 'classic') {
+      return;
+    }
     clearSelection();
     void loadContent();
-  }, [clearSelection, loadContent]);
+  }, [storageViewMode, clearSelection, loadContent]);
 
   const totalSelectedCount = selectedFolderIds.size + selectedFileIds.size;
 
@@ -1566,6 +1581,67 @@ export function FileManagerPage({
   const isEmptyListing =
     !loading && displayedFolders.length === 0 && displayedFiles.length === 0;
 
+  const modeSwitcherBar = (
+    <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+      <div
+        role="tablist"
+        aria-label={t('files.title')}
+        className="inline-flex items-center gap-1 p-1 rounded-2xl bg-[var(--fmkal-surface-glass)] border border-[var(--fmkal-border-glass)] backdrop-blur-xl overflow-x-auto max-w-full"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={storageViewMode === 'unified'}
+          onClick={() => setStorageViewMode('unified')}
+          className={`relative inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors cursor-pointer shrink-0 ${
+            storageViewMode === 'unified'
+              ? 'bg-[var(--fmkal-surface-pill-active)] text-[var(--fmkal-text-on-pill)] shadow-sm'
+              : 'text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)] hover:bg-[var(--fmkal-surface-pill-hover)]'
+          }`}
+        >
+          <Layers size={15} aria-hidden="true" />
+          <span>{t('files.tabUnifiedDevices')}</span>
+          {storageViewMode === 'unified' && (
+            <span
+              aria-hidden="true"
+              className="absolute bottom-0.5 left-3 right-3 h-0.5 rounded-full bg-[var(--fmkal-accent-electric)]"
+            />
+          )}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={storageViewMode === 'classic'}
+          onClick={() => setStorageViewMode('classic')}
+          className={`relative inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-medium transition-colors cursor-pointer shrink-0 ${
+            storageViewMode === 'classic'
+              ? 'bg-[var(--fmkal-surface-pill-active)] text-[var(--fmkal-text-on-pill)] shadow-sm'
+              : 'text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)] hover:bg-[var(--fmkal-surface-pill-hover)]'
+          }`}
+        >
+          <HardDrive size={15} aria-hidden="true" />
+          <span>{t('files.tabClassicStorage')}</span>
+          {storageViewMode === 'classic' && (
+            <span
+              aria-hidden="true"
+              className="absolute bottom-0.5 left-3 right-3 h-0.5 rounded-full bg-[var(--fmkal-accent-electric)]"
+            />
+          )}
+        </button>
+      </div>
+    </div>
+  );
+
+  if (storageViewMode === 'unified') {
+    return (
+      <div className="flex flex-col gap-5">
+        {modeSwitcherBar}
+        <UnifiedDevicesFilesView onOpenDevices={onOpenDevices} />
+      </div>
+    );
+  }
+
   return (
     <div
       className="flex flex-col gap-5"
@@ -1574,6 +1650,8 @@ export function FileManagerPage({
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
     >
+      {modeSwitcherBar}
+
       {/* Hidden native inputs for file & folder uploads */}
       <input
         ref={fileInputRef}

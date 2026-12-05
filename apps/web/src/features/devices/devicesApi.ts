@@ -6,7 +6,10 @@ import type {
   DeviceFileEntryDto,
   DeviceMkdirRequest,
   DeviceMoveRequest,
+  PlacementPolicy,
   StorageDeviceDto,
+  UnifiedFilesResponse,
+  UnifiedUploadResponse,
   UpdateDeviceRequest,
   UpdateDeviceRootRequest,
 } from '@fmkal/shared';
@@ -326,6 +329,124 @@ export async function uploadToDeviceRoot(
   let payload: ApiResponse<DeviceFileEntryDto> | null = null;
   try {
     payload = (await response.json()) as ApiResponse<DeviceFileEntryDto>;
+  } catch {
+    payload = null;
+  }
+
+  if (!payload || !payload.success || !payload.data) {
+    throw new ApiError({
+      status: response.status,
+      code: payload?.error?.code ?? `HTTP_${response.status}`,
+      messageKey: payload?.error?.messageKey ?? 'common.errorGeneric',
+      details: payload?.error?.details,
+    });
+  }
+
+  return payload.data;
+}
+
+export interface ListUnifiedDeviceFilesParams {
+  readonly search?: string;
+  readonly deviceId?: string;
+  readonly kind?: 'all' | 'files' | 'folders';
+}
+
+export function listUnifiedDeviceFiles(
+  params?: ListUnifiedDeviceFilesParams,
+): Promise<UnifiedFilesResponse> {
+  const query = new URLSearchParams();
+  const trimmedSearch = params?.search?.trim();
+  if (trimmedSearch) {
+    query.set('search', trimmedSearch);
+  }
+  if (params?.deviceId) {
+    query.set('deviceId', params.deviceId);
+  }
+  if (params?.kind && params.kind !== 'all') {
+    query.set('kind', params.kind);
+  }
+  const qs = query.toString();
+  return apiRequest<UnifiedFilesResponse>(
+    `/devices/unified/files${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export interface UploadToUnifiedPoolOptions {
+  readonly policy: PlacementPolicy;
+  readonly deviceId?: string;
+  readonly rootId?: string;
+  readonly path?: string;
+}
+
+export async function uploadToUnifiedPool(
+  file: File,
+  options: UploadToUnifiedPoolOptions,
+): Promise<UnifiedUploadResponse> {
+  const url = `${API_BASE_PREFIX}/devices/unified/upload`;
+
+  const doFetch = async (token: string | null): Promise<Response> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    formData.append('policy', options.policy);
+    if (options.deviceId) {
+      formData.append('deviceId', options.deviceId);
+    }
+    if (options.rootId) {
+      formData.append('rootId', options.rootId);
+    }
+    const normalizedPath = options.path?.trim();
+    if (normalizedPath) {
+      formData.append('path', normalizedPath);
+    }
+
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    return fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: formData,
+    });
+  };
+
+  let response: Response;
+  try {
+    response = await doFetch(getAccessToken());
+  } catch {
+    throw new ApiError({
+      status: 0,
+      code: 'NETWORK_ERROR',
+      messageKey: 'common.errorGeneric',
+    });
+  }
+
+  if (response.status === 401) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed?.accessToken) {
+      try {
+        response = await doFetch(refreshed.accessToken);
+      } catch {
+        throw new ApiError({
+          status: 0,
+          code: 'NETWORK_ERROR',
+          messageKey: 'common.errorGeneric',
+        });
+      }
+    }
+  }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+
+  let payload: ApiResponse<UnifiedUploadResponse> | null = null;
+  try {
+    payload = (await response.json()) as ApiResponse<UnifiedUploadResponse>;
   } catch {
     payload = null;
   }

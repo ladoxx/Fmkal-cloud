@@ -27,6 +27,8 @@ import type {
   DeviceBrowseResponse,
   DeviceFileEntryDto,
   StorageDeviceDto,
+  UnifiedFilesResponse,
+  UnifiedUploadResponse,
 } from '@fmkal/shared';
 import { extractRequestMeta } from '../../common/request-ip.util';
 import {
@@ -93,6 +95,63 @@ export class DevicesController {
       dto,
       extractRequestMeta(req),
     );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Get('unified/files')
+  @UseGuards(JwtAuthGuard)
+  async listUnifiedFiles(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('search') search?: string,
+    @Query('deviceId') deviceId?: string,
+    @Query('kind') kind?: string,
+  ): Promise<ApiResponse<UnifiedFilesResponse>> {
+    const normalizedKind =
+      kind === 'files' || kind === 'folders' ? kind : 'all';
+    const data = await this.devicesService.listUnifiedFiles(user, {
+      search,
+      deviceId,
+      kind: normalizedKind,
+    });
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('unified/upload')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_DEVICE_UPLOAD_BYTES },
+    }),
+  )
+  async uploadUnifiedFile(
+    @CurrentUser() user: AuthenticatedUser,
+    @UploadedFile() file: Express.Multer.File | undefined,
+    @Body()
+    body?: {
+      policy?: string;
+      deviceId?: string;
+      rootId?: string;
+      path?: string;
+    },
+    @Query('policy') queryPolicy?: string,
+    @Query('deviceId') queryDeviceId?: string,
+    @Query('rootId') queryRootId?: string,
+    @Query('path') queryPath?: string,
+  ): Promise<ApiResponse<UnifiedUploadResponse>> {
+    const data = await this.devicesService.uploadUnifiedFile(user, file, {
+      policy: body?.policy ?? queryPolicy,
+      deviceId: body?.deviceId ?? queryDeviceId,
+      rootId: body?.rootId ?? queryRootId,
+      path: body?.path ?? queryPath,
+    });
     return {
       success: true,
       data,

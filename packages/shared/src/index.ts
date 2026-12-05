@@ -1387,6 +1387,57 @@ export interface DeviceMoveRequest {
   toPath: string;
 }
 
+export type PlacementPolicy = 'AUTO' | 'MANUAL';
+
+export interface WritableDeviceTargetDto {
+  deviceId: string;
+  deviceName: string;
+  rootId: string;
+  rootLabel: string;
+  freeBytes: string | null;
+  totalBytes: string | null;
+  storageMode: DeviceStorageMode;
+}
+
+export interface UnifiedPoolSummaryDto {
+  totalDevices: number;
+  onlineDevices: number;
+  totalBytes: string;
+  freeBytes: string;
+  writableTargets: WritableDeviceTargetDto[];
+}
+
+export interface UnifiedDeviceEntryDto {
+  entryId: string;
+  deviceId: string;
+  deviceName: string;
+  deviceStatus: DeviceStatus;
+  storageMode: DeviceStorageMode;
+  rootId: string;
+  rootLabel: string;
+  isReadOnly: boolean;
+  relativePath: string;
+  name: string;
+  isDir: boolean;
+  sizeBytes: string;
+  mtimeMs: string;
+  sha256: string | null;
+}
+
+export interface UnifiedFilesResponse {
+  summary: UnifiedPoolSummaryDto;
+  entries: UnifiedDeviceEntryDto[];
+}
+
+export interface UnifiedUploadResponse {
+  entry: UnifiedDeviceEntryDto;
+  policy: PlacementPolicy;
+  selectedDeviceId: string;
+  selectedDeviceName: string;
+  selectedRootId: string;
+  selectedRootLabel: string;
+}
+
 export const DEMO_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
 export const DEMO_RESET_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 

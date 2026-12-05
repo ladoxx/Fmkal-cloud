@@ -4,6 +4,7 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -18,7 +19,13 @@ import {
   type DeviceAllowedRootDto,
   type DeviceBrowseResponse,
   type DeviceFileEntryDto,
+  type PlacementPolicy,
   type StorageDeviceDto,
+  type UnifiedDeviceEntryDto,
+  type UnifiedFilesResponse,
+  type UnifiedPoolSummaryDto,
+  type UnifiedUploadResponse,
+  type WritableDeviceTargetDto,
 } from '@fmkal/shared';
 import type { PassThrough } from 'stream';
 import { RedisSecurityService } from '../../common/redis-security.service';
@@ -47,6 +54,16 @@ export interface DeviceDownloadPayload {
 
 const PAIRING_CODE_TTL_SEC = 300;
 const PAIRING_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const AUTO_PLACEMENT_FREE_MARGIN_BYTES = 100n * 1024n * 1024n; // 100 MiB
+
+interface SelectedUploadTarget {
+  deviceId: string;
+  deviceName: string;
+  storageMode: DeviceStorageMode;
+  rootId: string;
+  rootLabel: string;
+  isReadOnly: boolean;
+}
 
 type StorageDeviceWithRoots = Prisma.StorageDeviceGetPayload<{
   include: { allowedRoots: true };
@@ -863,6 +880,437 @@ export class DevicesService {
     });
 
     return this.toFileEntryDto(upserted);
+  }
+
+  async listUnifiedFiles(
+    currentUser: AuthenticatedUser,
+    query: {
+      search?: string;
+      deviceId?: string;
+      kind?: 'all' | 'files' | 'folders';
+    },
+  ): Promise<UnifiedFilesResponse> {
+    const devices = await this.prisma.storageDevice.findMany({
+      where: {
+        ownerId: currentUser.sub,
+        status: { not: DeviceStatus.REVOKED },
+        revokedAt: null,
+      },
+      include: {
+        allowedRoots: {
+          where: { isActive: true },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    let onlineDevices = 0;
+    let totalBytesSum = 0n;
+    let freeBytesSum = 0n;
+
+    const deviceMap = new Map<
+      string,
+      {
+        device: StorageDeviceWithRoots;
+        isOnline: boolean;
+      }
+    >();
+    const rootMap = new Map<
+      string,
+      {
+        id: string;
+        deviceId: string;
+        label: string;
+        isReadOnly: boolean;
+      }
+    >();
+    const writableCandidates: Array<{
+      target: WritableDeviceTargetDto;
+      storageMode: DeviceStorageMode;
+      freeBytes: bigint | null;
+    }> = [];
+
+    for (const device of devices) {
+      const isOnline = this.agentGateway.isDeviceConnected(device.id);
+      if (isOnline) {
+        onlineDevices += 1;
+      }
+      if (device.totalBytes !== null) {
+        totalBytesSum += device.totalBytes;
+      }
+      if (device.freeBytes !== null) {
+        freeBytesSum += device.freeBytes;
+      }
+
+      deviceMap.set(device.id, { device, isOnline });
+
+      for (const root of device.allowedRoots) {
+        rootMap.set(root.id, {
+          id: root.id,
+          deviceId: device.id,
+          label: root.label,
+          isReadOnly: root.isReadOnly,
+        });
+
+        if (isOnline && !root.isReadOnly) {
+          writableCandidates.push({
+            target: {
+              deviceId: device.id,
+              deviceName: device.name,
+              rootId: root.id,
+              rootLabel: root.label,
+              freeBytes:
+                device.freeBytes !== null ? device.freeBytes.toString() : null,
+              totalBytes:
+                device.totalBytes !== null ? device.totalBytes.toString() : null,
+              storageMode: device.storageMode as DeviceStorageMode,
+            },
+            storageMode: device.storageMode as DeviceStorageMode,
+            freeBytes: device.freeBytes,
+          });
+        }
+      }
+    }
+
+    writableCandidates.sort((a, b) => {
+      const rankDiff =
+        this.getStorageModeRank(a.storageMode) -
+        this.getStorageModeRank(b.storageMode);
+      if (rankDiff !== 0) {
+        return rankDiff;
+      }
+      const aFree = a.freeBytes ?? -1n;
+      const bFree = b.freeBytes ?? -1n;
+      if (bFree > aFree) return 1;
+      if (bFree < aFree) return -1;
+      return a.target.deviceName.localeCompare(b.target.deviceName);
+    });
+
+    const summary: UnifiedPoolSummaryDto = {
+      totalDevices: devices.length,
+      onlineDevices,
+      totalBytes: totalBytesSum.toString(),
+      freeBytes: freeBytesSum.toString(),
+      writableTargets: writableCandidates.map((item) => item.target),
+    };
+
+    const filterDeviceId = query.deviceId?.trim() || undefined;
+    let targetDeviceIds: string[];
+    if (filterDeviceId) {
+      targetDeviceIds = deviceMap.has(filterDeviceId) ? [filterDeviceId] : [];
+    } else {
+      targetDeviceIds = devices.map((d) => d.id);
+    }
+
+    const activeRootIds = Array.from(rootMap.values())
+      .filter((r) => targetDeviceIds.includes(r.deviceId))
+      .map((r) => r.id);
+
+    if (targetDeviceIds.length === 0 || activeRootIds.length === 0) {
+      return { summary, entries: [] };
+    }
+
+    const trimmedSearch = query.search?.trim() || undefined;
+    const where: Prisma.DeviceFileEntryWhereInput = {
+      deviceId: { in: targetDeviceIds },
+      rootId: { in: activeRootIds },
+    };
+
+    if (query.kind === 'files') {
+      where.isDir = false;
+    } else if (query.kind === 'folders') {
+      where.isDir = true;
+    }
+
+    if (trimmedSearch) {
+      where.OR = [
+        { name: { contains: trimmedSearch, mode: 'insensitive' } },
+        { relativePath: { contains: trimmedSearch, mode: 'insensitive' } },
+      ];
+    }
+
+    const rows = await this.prisma.deviceFileEntry.findMany({
+      where,
+      orderBy: [{ isDir: 'desc' }, { mtimeMs: 'desc' }],
+      take: 1000,
+    });
+
+    const entries: UnifiedDeviceEntryDto[] = [];
+    for (const row of rows) {
+      const deviceInfo = deviceMap.get(row.deviceId);
+      const rootInfo = rootMap.get(row.rootId);
+      if (!deviceInfo || !rootInfo) {
+        continue;
+      }
+
+      entries.push({
+        entryId: row.id,
+        deviceId: deviceInfo.device.id,
+        deviceName: deviceInfo.device.name,
+        deviceStatus: deviceInfo.isOnline
+          ? DeviceStatus.ONLINE
+          : DeviceStatus.OFFLINE,
+        storageMode: deviceInfo.device.storageMode as DeviceStorageMode,
+        rootId: rootInfo.id,
+        rootLabel: rootInfo.label,
+        isReadOnly: rootInfo.isReadOnly,
+        relativePath: row.relativePath,
+        name: row.name,
+        isDir: row.isDir,
+        sizeBytes: row.sizeBytes.toString(),
+        mtimeMs: row.mtimeMs.toString(),
+        sha256: row.sha256,
+      });
+    }
+
+    return { summary, entries };
+  }
+
+  async selectUploadTarget(
+    ownerId: string,
+    options: {
+      policy: PlacementPolicy;
+      deviceId?: string;
+      rootId?: string;
+      fileSizeBytes: number;
+    },
+  ): Promise<SelectedUploadTarget> {
+    if (options.policy === 'MANUAL') {
+      const deviceId = options.deviceId?.trim();
+      const rootId = options.rootId?.trim();
+
+      if (!deviceId || !rootId) {
+        throw new BadRequestException({
+          code: 'MANUAL_TARGET_REQUIRED',
+          messageKey: 'devices.errors.manualTargetRequired',
+        });
+      }
+
+      const device = await this.prisma.storageDevice.findFirst({
+        where: { id: deviceId, ownerId },
+        select: {
+          id: true,
+          name: true,
+          status: true,
+          storageMode: true,
+          revokedAt: true,
+        },
+      });
+
+      if (!device) {
+        throw new NotFoundException({
+          code: 'DEVICE_NOT_FOUND',
+          messageKey: 'devices.errors.deviceNotFound',
+        });
+      }
+
+      if (device.status === DeviceStatus.REVOKED || device.revokedAt !== null) {
+        throw new BadRequestException({
+          code: 'DEVICE_REVOKED',
+          messageKey: 'devices.errors.deviceRevoked',
+        });
+      }
+
+      if (!this.agentGateway.isDeviceConnected(device.id)) {
+        throw new ServiceUnavailableException({
+          code: 'DEVICE_OFFLINE',
+          messageKey: 'devices.errors.deviceOffline',
+        });
+      }
+
+      const root = await this.prisma.deviceAllowedRoot.findFirst({
+        where: { id: rootId, deviceId: device.id, isActive: true },
+        select: { id: true, label: true, isReadOnly: true },
+      });
+
+      if (!root) {
+        throw new NotFoundException({
+          code: 'DEVICE_ROOT_NOT_FOUND',
+          messageKey: 'devices.errors.rootNotFound',
+        });
+      }
+
+      if (root.isReadOnly) {
+        throw new ForbiddenException({
+          code: 'DEVICE_ROOT_READ_ONLY',
+          messageKey: 'devices.errors.rootReadOnly',
+        });
+      }
+
+      return {
+        deviceId: device.id,
+        deviceName: device.name,
+        storageMode: device.storageMode as DeviceStorageMode,
+        rootId: root.id,
+        rootLabel: root.label,
+        isReadOnly: root.isReadOnly,
+      };
+    }
+
+    const devices = await this.prisma.storageDevice.findMany({
+      where: {
+        ownerId,
+        status: { not: DeviceStatus.REVOKED },
+        revokedAt: null,
+      },
+      include: {
+        allowedRoots: {
+          where: { isActive: true, isReadOnly: false },
+          orderBy: { createdAt: 'asc' },
+        },
+      },
+    });
+
+    const onlineCandidates: Array<{
+      target: SelectedUploadTarget;
+      freeBytes: bigint | null;
+    }> = [];
+
+    for (const device of devices) {
+      if (!this.agentGateway.isDeviceConnected(device.id)) {
+        continue;
+      }
+
+      for (const root of device.allowedRoots) {
+        onlineCandidates.push({
+          target: {
+            deviceId: device.id,
+            deviceName: device.name,
+            storageMode: device.storageMode as DeviceStorageMode,
+            rootId: root.id,
+            rootLabel: root.label,
+            isReadOnly: root.isReadOnly,
+          },
+          freeBytes: device.freeBytes,
+        });
+      }
+    }
+
+    if (onlineCandidates.length === 0) {
+      throw new ServiceUnavailableException({
+        code: 'NO_WRITABLE_DEVICE_ONLINE',
+        messageKey: 'devices.errors.noWritableDeviceOnline',
+      });
+    }
+
+    const requiredBytes = BigInt(Math.max(0, Math.trunc(options.fileSizeBytes)));
+    const preferredThreshold = requiredBytes + AUTO_PLACEMENT_FREE_MARGIN_BYTES;
+
+    const preferred = onlineCandidates.filter(
+      (c) => c.freeBytes === null || c.freeBytes >= preferredThreshold,
+    );
+    const eligible =
+      preferred.length > 0
+        ? preferred
+        : onlineCandidates.filter(
+            (c) => c.freeBytes === null || c.freeBytes >= requiredBytes,
+          );
+
+    if (eligible.length === 0) {
+      throw new ServiceUnavailableException({
+        code: 'NO_WRITABLE_DEVICE_ONLINE',
+        messageKey: 'devices.errors.noWritableDeviceOnline',
+      });
+    }
+
+    eligible.sort((a, b) => {
+      const rankDiff =
+        this.getStorageModeRank(a.target.storageMode) -
+        this.getStorageModeRank(b.target.storageMode);
+      if (rankDiff !== 0) {
+        return rankDiff;
+      }
+      const aFree = a.freeBytes ?? -1n;
+      const bFree = b.freeBytes ?? -1n;
+      if (bFree > aFree) return 1;
+      if (bFree < aFree) return -1;
+      return a.target.deviceName.localeCompare(b.target.deviceName);
+    });
+
+    return eligible[0].target;
+  }
+
+  async uploadUnifiedFile(
+    currentUser: AuthenticatedUser,
+    file: Express.Multer.File | undefined,
+    options: {
+      policy?: string;
+      deviceId?: string;
+      rootId?: string;
+      path?: string;
+    },
+  ): Promise<UnifiedUploadResponse> {
+    this.assertNotDemo(currentUser);
+
+    if (!file || !Buffer.isBuffer(file.buffer)) {
+      throw new BadRequestException({
+        code: 'FILE_REQUIRED',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    const rawPolicy = (options.policy?.trim().toUpperCase() || 'AUTO') as string;
+    if (rawPolicy !== 'AUTO' && rawPolicy !== 'MANUAL') {
+      throw new BadRequestException({
+        code: 'INVALID_PLACEMENT_POLICY',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+    const policy: PlacementPolicy = rawPolicy;
+
+    const target = await this.selectUploadTarget(currentUser.sub, {
+      policy,
+      deviceId: options.deviceId,
+      rootId: options.rootId,
+      fileSizeBytes: file.size ?? file.buffer.length,
+    });
+
+    const uploaded = await this.uploadToRoot(
+      currentUser,
+      target.deviceId,
+      target.rootId,
+      options.path,
+      file,
+    );
+
+    const entry: UnifiedDeviceEntryDto = {
+      entryId: uploaded.id,
+      deviceId: target.deviceId,
+      deviceName: target.deviceName,
+      deviceStatus: DeviceStatus.ONLINE,
+      storageMode: target.storageMode,
+      rootId: target.rootId,
+      rootLabel: target.rootLabel,
+      isReadOnly: target.isReadOnly,
+      relativePath: uploaded.relativePath,
+      name: uploaded.name,
+      isDir: uploaded.isDir,
+      sizeBytes: uploaded.sizeBytes,
+      mtimeMs: uploaded.mtimeMs,
+      sha256: uploaded.sha256,
+    };
+
+    return {
+      entry,
+      policy,
+      selectedDeviceId: target.deviceId,
+      selectedDeviceName: target.deviceName,
+      selectedRootId: target.rootId,
+      selectedRootLabel: target.rootLabel,
+    };
+  }
+
+  private getStorageModeRank(mode: DeviceStorageMode): number {
+    switch (mode) {
+      case DeviceStorageMode.DISTRIBUTED:
+        return 0;
+      case DeviceStorageMode.SYNC:
+        return 1;
+      case DeviceStorageMode.DEVICE_ONLY:
+      default:
+        return 2;
+    }
   }
 
   private assertNotDemo(currentUser: AuthenticatedUser): void {
