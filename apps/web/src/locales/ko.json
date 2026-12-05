@@ -1155,7 +1155,9 @@
       "localSandboxNote": "브라우저 샌드박스 보호 (선택한 폴더만)",
       "permissionDenied": "폴더 접근 권한이 허용되지 않았습니다.",
       "readError": "폴더를 읽을 수 없습니다. 권한을 다시 허용해 주세요.",
-      "unsupportedHint": "브라우저 로컬 폴더는 데스크톱 Chrome, Edge 또는 Brave에서 지원됩니다."
+      "httpsRequiredNotice": "현재 페이지가 암호화되지 않은 HTTP로 열려 있어 브라우저 보안 정책상 쓰기/삭제가 제한됩니다. 지금은 읽기 전용으로 폴더를 연결할 수 있으며, 전체 읽기/쓰기를 사용하려면 HTTPS 도메인(https://...) 또는 localhost로 접속하세요.",
+      "readOnlyModeBadge": "읽기 전용 (HTTP)",
+      "unsupportedHint": "전체 읽기/쓰기 모드는 Chrome, Edge, Brave에서 지원되며 기타 브라우저에서는 읽기 전용 모드로 동작합니다."
     },
     "webdav": {
       "title": "Tailscale + WebDAV / Rclone 연결",

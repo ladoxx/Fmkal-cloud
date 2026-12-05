@@ -1155,7 +1155,9 @@
       "localSandboxNote": "Browser sandboxed (this folder only)",
       "permissionDenied": "Folder permission was not granted.",
       "readError": "Could not read folder. Please re-grant permission.",
-      "unsupportedHint": "Browser Local Folder requires Chrome, Edge, or Brave on desktop."
+      "httpsRequiredNotice": "This page is loaded over plain HTTP, so the browser restricts write/delete folder access for security. You can connect folders in Read-Only mode right now; use an HTTPS domain (https://...) or localhost for full read/write.",
+      "readOnlyModeBadge": "Read-Only (HTTP)",
+      "unsupportedHint": "Full read/write mode requires Chrome, Edge, or Brave; other browsers run in read-only folder browse mode."
     },
     "webdav": {
       "title": "Tailscale + WebDAV / Rclone Connector",

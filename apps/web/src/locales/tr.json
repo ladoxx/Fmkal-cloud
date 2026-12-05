@@ -1155,7 +1155,9 @@
       "localSandboxNote": "Tarayıcı güvenlik kafesi içinde (yalnızca bu klasör)",
       "permissionDenied": "Klasör erişim izni verilmedi.",
       "readError": "Klasör okunamadı. Lütfen izni yenileyin.",
-      "unsupportedHint": "Tarayıcı Klasörü özelliği Chrome, Edge veya Brave masaüstü tarayıcılarında desteklenir."
+      "httpsRequiredNotice": "Bu sayfa şifresiz HTTP üzerinden açıldığı için tarayıcı güvenlik gereği klasöre yazma/silme iznini kısıtlar. Şu an Salt Okunur modda klasör bağlayabilirsiniz; tam okuma/yazma için HTTPS domain (https://...) veya localhost kullanın.",
+      "readOnlyModeBadge": "Salt Okunur (HTTP)",
+      "unsupportedHint": "Tam okuma/yazma modu Chrome, Edge veya Brave'de desteklenir; diğer tarayıcılarda salt okunur klasör tarama çalışır."
     },
     "webdav": {
       "title": "Tailscale + WebDAV / Rclone Bağlantısı",

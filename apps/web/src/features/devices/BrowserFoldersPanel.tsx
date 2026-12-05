@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  AlertTriangle,
   ArrowLeft,
   Download,
   File as FileIcon,
@@ -34,26 +35,47 @@ import {
   type SavedBrowserFolder,
 } from './browserFolderStorage';
 
+interface FallbackBrowserFolder {
+  readonly id: string;
+  readonly name: string;
+  readonly files: readonly {
+    readonly relativePath: string;
+    readonly file: File;
+  }[];
+}
+
 function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 B';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  const i = Math.min(
+    Math.floor(Math.log(bytes) / Math.log(1024)),
+    units.length - 1,
+  );
   return `${(bytes / 1024 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
 
 export function BrowserFoldersPanel() {
   const { t } = useTranslation();
-  const supported = isBrowserFolderApiSupported();
+  const isSecure = typeof window !== 'undefined' && window.isSecureContext;
+  const nativeSupported = isBrowserFolderApiSupported();
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
+  const fallbackDirInputRef = useRef<HTMLInputElement | null>(null);
 
   const [folders, setFolders] = useState<SavedBrowserFolder[]>([]);
+  const [fallbackFolders, setFallbackFolders] = useState<
+    FallbackBrowserFolder[]
+  >([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<boolean>(false);
 
-  // Active browser modal
+  // Active native browser modal
   const [activeFolder, setActiveFolder] = useState<SavedBrowserFolder | null>(
     null,
   );
+  // Active fallback (HTTP / webkitdirectory) modal
+  const [activeFallback, setActiveFallback] =
+    useState<FallbackBrowserFolder | null>(null);
+
   const [pathSegments, setPathSegments] = useState<string[]>([]);
   const [entries, setEntries] = useState<BrowserFolderEntry[]>([]);
   const [loadingEntries, setLoadingEntries] = useState<boolean>(false);
@@ -93,8 +115,52 @@ export function BrowserFoldersPanel() {
     [t],
   );
 
+  const computeFallbackEntries = useCallback(
+    (folder: FallbackBrowserFolder, segments: string[]): BrowserFolderEntry[] => {
+      const prefix = segments.length > 0 ? `${segments.join('/')}/` : '';
+      const dirSet = new Set<string>();
+      const files: BrowserFolderEntry[] = [];
+
+      for (const item of folder.files) {
+        if (!item.relativePath.startsWith(prefix)) continue;
+        const rest = item.relativePath.slice(prefix.length);
+        const parts = rest.split('/').filter(Boolean);
+        if (parts.length === 0) continue;
+        if (parts.length > 1) {
+          dirSet.add(parts[0]);
+        } else {
+          files.push({
+            name: parts[0],
+            isDir: false,
+            sizeBytes: item.file.size,
+            lastModified: item.file.lastModified,
+          });
+        }
+      }
+
+      const dirs: BrowserFolderEntry[] = Array.from(dirSet)
+        .sort((a, b) => a.localeCompare(b))
+        .map((name) => ({
+          name,
+          isDir: true,
+          sizeBytes: 0,
+          lastModified: 0,
+        }));
+
+      files.sort((a, b) => a.name.localeCompare(b.name));
+      return [...dirs, ...files];
+    },
+    [],
+  );
+
   const handleConnectFolder = async () => {
     setError(null);
+    if (!nativeSupported) {
+      // Fallback to native <input webkitdirectory /> so it works on HTTP LAN IPs and Firefox/Safari!
+      fallbackDirInputRef.current?.click();
+      return;
+    }
+
     setBusy(true);
     try {
       const added = await pickAndSaveBrowserFolder();
@@ -105,16 +171,50 @@ export function BrowserFoldersPanel() {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return;
       }
-      setError(t('devices.browserFolder.unsupportedHint'));
+      fallbackDirInputRef.current?.click();
     } finally {
       setBusy(false);
     }
   };
 
+  const handleFallbackDirSelected = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const rawFiles = Array.from(fileList);
+    const firstRel =
+      (rawFiles[0] as File & { webkitRelativePath?: string })
+        .webkitRelativePath || rawFiles[0].name;
+    const rootName = firstRel.split('/')[0] || 'Local Folder';
+
+    const mapped = rawFiles.map((file) => {
+      const rel =
+        (file as File & { webkitRelativePath?: string }).webkitRelativePath ||
+        file.name;
+      const withoutRoot = rel.startsWith(`${rootName}/`)
+        ? rel.slice(rootName.length + 1)
+        : rel;
+      return { relativePath: withoutRoot, file };
+    });
+
+    const newFallback: FallbackBrowserFolder = {
+      id: crypto.randomUUID(),
+      name: rootName,
+      files: mapped,
+    };
+    setFallbackFolders((prev) => [newFallback, ...prev]);
+  };
+
   const handleOpenFolder = async (folder: SavedBrowserFolder) => {
+    setActiveFallback(null);
     setActiveFolder(folder);
     setPathSegments([]);
     await loadDirectory(folder, []);
+  };
+
+  const handleOpenFallbackFolder = (folder: FallbackBrowserFolder) => {
+    setActiveFolder(null);
+    setActiveFallback(folder);
+    setPathSegments([]);
+    setEntries(computeFallbackEntries(folder, []));
   };
 
   const handleRemoveFolder = async (id: string) => {
@@ -168,8 +268,38 @@ export function BrowserFoldersPanel() {
     }
   };
 
+  const handleDownloadFallbackFile = (name: string) => {
+    if (!activeFallback) return;
+    const targetRel =
+      pathSegments.length > 0 ? `${pathSegments.join('/')}/${name}` : name;
+    const found = activeFallback.files.find((f) => f.relativePath === targetRel);
+    if (!found) return;
+    const url = URL.createObjectURL(found.file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = found.file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+
+  const isModalOpen = activeFolder !== null || activeFallback !== null;
+  const activeTitle = activeFolder?.name ?? activeFallback?.name ?? '';
+
   return (
     <AmbientGlowCard glow="emerald" glowIntensity="subtle" padding="lg">
+      {/* Hidden webkitdirectory input for HTTP / Firefox / Safari fallback */}
+      <input
+        ref={fallbackDirInputRef}
+        type="file"
+        multiple
+        webkitdirectory=""
+        className="hidden"
+        onChange={(e) => {
+          handleFallbackDirSelected(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
       <div className="flex flex-wrap items-start justify-between gap-4 mb-4">
         <div className="flex items-start gap-3">
           <div className="w-10 h-10 rounded-xl flex items-center justify-center bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)] shrink-0">
@@ -194,7 +324,7 @@ export function BrowserFoldersPanel() {
         <GlassButton
           variant="emerald"
           size="sm"
-          disabled={!supported || busy}
+          disabled={busy}
           loading={busy}
           leftIcon={<FolderPlus size={15} />}
           onClick={() => void handleConnectFolder()}
@@ -203,8 +333,18 @@ export function BrowserFoldersPanel() {
         </GlassButton>
       </div>
 
-      {!supported && (
-        <div className="rounded-xl px-4 py-3 text-xs border border-[var(--fmkal-accent-warning)] bg-[var(--fmkal-accent-warning-soft)] text-[var(--fmkal-text-primary)]">
+      {!isSecure && (
+        <div className="mb-3 flex items-start gap-2.5 rounded-xl px-4 py-3 text-xs border border-[var(--fmkal-accent-warning)] bg-[var(--fmkal-accent-warning-soft)] text-[var(--fmkal-text-primary)]">
+          <AlertTriangle
+            size={15}
+            className="text-[var(--fmkal-accent-warning)] shrink-0 mt-0.5"
+          />
+          <span>{t('devices.browserFolder.httpsRequiredNotice')}</span>
+        </div>
+      )}
+
+      {isSecure && !nativeSupported && (
+        <div className="mb-3 rounded-xl px-4 py-3 text-xs border border-[var(--fmkal-accent-warning)] bg-[var(--fmkal-accent-warning-soft)] text-[var(--fmkal-text-primary)]">
           {t('devices.browserFolder.unsupportedHint')}
         </div>
       )}
@@ -218,7 +358,7 @@ export function BrowserFoldersPanel() {
         </div>
       )}
 
-      {folders.length === 0 ? (
+      {folders.length === 0 && fallbackFolders.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[var(--fmkal-border-glass)] px-4 py-6 text-center text-xs text-[var(--fmkal-text-muted)]">
           {t('devices.browserFolder.emptyState')}
         </div>
@@ -263,21 +403,71 @@ export function BrowserFoldersPanel() {
               </div>
             </div>
           ))}
+
+          {fallbackFolders.map((folder) => (
+            <div
+              key={folder.id}
+              className="flex items-center justify-between gap-3 rounded-xl px-4 py-3 border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)]"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Folder
+                  size={18}
+                  className="text-[var(--fmkal-cyber-electric)] shrink-0"
+                />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-medium text-[var(--fmkal-text-primary)] truncate">
+                      {folder.name}
+                    </span>
+                    <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold bg-[var(--fmkal-accent-warning-soft)] text-[var(--fmkal-accent-warning)]">
+                      {t('devices.browserFolder.readOnlyModeBadge')}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-[var(--fmkal-text-muted)]">
+                    {folder.files.length} • {t('devices.browserFolder.localSandboxNote')}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <GlassButton
+                  size="sm"
+                  variant="primary"
+                  leftIcon={<FolderOpen size={13} />}
+                  onClick={() => handleOpenFallbackFolder(folder)}
+                >
+                  {t('devices.browserFolder.openButton')}
+                </GlassButton>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setFallbackFolders((prev) =>
+                      prev.filter((f) => f.id !== folder.id),
+                    )
+                  }
+                  title={t('common.delete')}
+                  className="p-1.5 rounded-lg text-[var(--fmkal-accent-danger)] hover:bg-[var(--fmkal-accent-danger-soft)] cursor-pointer"
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
+            </div>
+          ))}
         </div>
       )}
 
       {/* Interactive Local Folder Browser Modal */}
       <CyberGlassModal
-        open={activeFolder !== null}
-        onClose={() => setActiveFolder(null)}
+        open={isModalOpen}
+        onClose={() => {
+          setActiveFolder(null);
+          setActiveFallback(null);
+        }}
         maxWidth="lg"
-        title={activeFolder ? activeFolder.name : ''}
-        subtitle={
-          pathSegments.length > 0 ? `/${pathSegments.join('/')}` : '/'
-        }
+        title={activeTitle}
+        subtitle={pathSegments.length > 0 ? `/${pathSegments.join('/')}` : '/'}
         headerIcon={<FolderOpen size={18} />}
       >
-        {activeFolder && (
+        {isModalOpen && (
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -289,64 +479,74 @@ export function BrowserFoldersPanel() {
                     onClick={() => {
                       const next = pathSegments.slice(0, -1);
                       setPathSegments(next);
-                      void loadDirectory(activeFolder, next);
+                      if (activeFolder) {
+                        void loadDirectory(activeFolder, next);
+                      } else if (activeFallback) {
+                        setEntries(computeFallbackEntries(activeFallback, next));
+                      }
                     }}
                   >
                     {t('common.back')}
                   </GlassButton>
                 )}
-                <GlassButton
-                  size="sm"
-                  variant="glass"
-                  leftIcon={<RefreshCw size={13} />}
-                  onClick={() => void loadDirectory(activeFolder, pathSegments)}
-                >
-                  {t('common.refresh')}
-                </GlassButton>
+                {activeFolder && (
+                  <GlassButton
+                    size="sm"
+                    variant="glass"
+                    leftIcon={<RefreshCw size={13} />}
+                    onClick={() => void loadDirectory(activeFolder, pathSegments)}
+                  >
+                    {t('common.refresh')}
+                  </GlassButton>
+                )}
               </div>
 
+              {activeFolder && (
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={uploadInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleUploadFiles(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                  <GlassButton
+                    size="sm"
+                    variant="emerald"
+                    loading={busy}
+                    leftIcon={<Upload size={13} />}
+                    onClick={() => uploadInputRef.current?.click()}
+                  >
+                    {t('files.upload')}
+                  </GlassButton>
+                </div>
+              )}
+            </div>
+
+            {activeFolder && (
               <div className="flex items-center gap-2">
-                <input
-                  ref={uploadInputRef}
-                  type="file"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => {
-                    void handleUploadFiles(e.target.files);
-                    e.target.value = '';
-                  }}
-                />
+                <div className="flex-1">
+                  <GlassInput
+                    size="sm"
+                    placeholder={t('files.newFolder')}
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                  />
+                </div>
                 <GlassButton
                   size="sm"
-                  variant="emerald"
-                  loading={busy}
-                  leftIcon={<Upload size={13} />}
-                  onClick={() => uploadInputRef.current?.click()}
+                  variant="primary"
+                  disabled={!newFolderName.trim() || busy}
+                  leftIcon={<FolderPlus size={13} />}
+                  onClick={() => void handleCreateSubfolder()}
                 >
-                  {t('files.upload')}
+                  {t('common.create')}
                 </GlassButton>
               </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <div className="flex-1">
-                <GlassInput
-                  size="sm"
-                  placeholder={t('files.newFolder')}
-                  value={newFolderName}
-                  onChange={(e) => setNewFolderName(e.target.value)}
-                />
-              </div>
-              <GlassButton
-                size="sm"
-                variant="primary"
-                disabled={!newFolderName.trim() || busy}
-                leftIcon={<FolderPlus size={13} />}
-                onClick={() => void handleCreateSubfolder()}
-              >
-                {t('common.create')}
-              </GlassButton>
-            </div>
+            )}
 
             <div className="max-h-[360px] overflow-y-auto divide-y divide-[var(--fmkal-surface-divider)] rounded-xl border border-[var(--fmkal-border-glass)]">
               {loadingEntries ? (
@@ -370,13 +570,21 @@ export function BrowserFoldersPanel() {
                         if (entry.isDir) {
                           const next = [...pathSegments, entry.name];
                           setPathSegments(next);
-                          void loadDirectory(activeFolder, next);
-                        } else {
+                          if (activeFolder) {
+                            void loadDirectory(activeFolder, next);
+                          } else if (activeFallback) {
+                            setEntries(
+                              computeFallbackEntries(activeFallback, next),
+                            );
+                          }
+                        } else if (activeFolder) {
                           void downloadBrowserFile(
                             activeFolder.handle,
                             pathSegments,
                             entry.name,
                           );
+                        } else {
+                          handleDownloadFallbackFile(entry.name);
                         }
                       }}
                     >
@@ -404,13 +612,17 @@ export function BrowserFoldersPanel() {
                           </span>
                           <button
                             type="button"
-                            onClick={() =>
-                              void downloadBrowserFile(
-                                activeFolder.handle,
-                                pathSegments,
-                                entry.name,
-                              )
-                            }
+                            onClick={() => {
+                              if (activeFolder) {
+                                void downloadBrowserFile(
+                                  activeFolder.handle,
+                                  pathSegments,
+                                  entry.name,
+                                );
+                              } else {
+                                handleDownloadFallbackFile(entry.name);
+                              }
+                            }}
                             className="p-1 rounded hover:bg-[var(--fmkal-surface-input)] cursor-pointer"
                             title={t('files.download')}
                           >
@@ -418,14 +630,16 @@ export function BrowserFoldersPanel() {
                           </button>
                         </>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteEntry(entry.name)}
-                        className="p-1 rounded text-[var(--fmkal-accent-danger)] hover:bg-[var(--fmkal-accent-danger-soft)] cursor-pointer"
-                        title={t('common.delete')}
-                      >
-                        <Trash2 size={13} />
-                      </button>
+                      {activeFolder && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteEntry(entry.name)}
+                          className="p-1 rounded text-[var(--fmkal-accent-danger)] hover:bg-[var(--fmkal-accent-danger-soft)] cursor-pointer"
+                          title={t('common.delete')}
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))
