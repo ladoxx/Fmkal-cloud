@@ -9,6 +9,7 @@ import {
   Cpu,
   Database,
   HardDrive,
+  Laptop,
   Loader2,
   Lock,
   Mail,
@@ -624,6 +625,70 @@ export function SystemMonitorPage() {
               ))}
             </div>
           </AmbientGlowCard>
+
+          {/* v2 Distributed Storage Gateway */}
+          {metrics.v2Gateway && (
+            <AmbientGlowCard glow="cyan" glowIntensity="subtle" padding="md">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--fmkal-text-muted)] inline-flex items-center gap-1.5">
+                  <Laptop
+                    size={14}
+                    className="text-[var(--fmkal-glow-cyan)]"
+                    aria-hidden="true"
+                  />
+                  <span>{t('system.v2Gateway.title')}</span>
+                </h2>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]">
+                  <span
+                    aria-hidden="true"
+                    className="w-1.5 h-1.5 rounded-full bg-[var(--fmkal-accent-emerald)] shadow-[0_0_6px_var(--fmkal-accent-emerald)]"
+                  />
+                  {t('system.v2Gateway.gatewayOnline')}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="rounded-xl p-3 bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-subtle)]">
+                  <p className="text-[11px] text-[var(--fmkal-text-muted)]">
+                    {t('system.v2Gateway.connectedAgents')}
+                  </p>
+                  <p className="mt-1 text-lg font-semibold font-mono tabular-nums text-[var(--fmkal-text-primary)]">
+                    {metrics.v2Gateway.connectedAgents} /{' '}
+                    {metrics.v2Gateway.totalDevices}
+                  </p>
+                </div>
+                <div className="rounded-xl p-3 bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-subtle)]">
+                  <p className="text-[11px] text-[var(--fmkal-text-muted)]">
+                    {t('system.v2Gateway.pendingOps')}
+                  </p>
+                  <p
+                    className={`mt-1 text-lg font-semibold font-mono tabular-nums ${
+                      metrics.v2Gateway.pendingOps > 0
+                        ? 'text-[var(--fmkal-accent-warning)]'
+                        : 'text-[var(--fmkal-text-primary)]'
+                    }`}
+                  >
+                    {metrics.v2Gateway.pendingOps}
+                  </p>
+                </div>
+                <div className="rounded-xl p-3 bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-subtle)]">
+                  <p className="text-[11px] text-[var(--fmkal-text-muted)]">
+                    {t('system.v2Gateway.activeSyncGroups')}
+                  </p>
+                  <p className="mt-1 text-lg font-semibold font-mono tabular-nums text-[var(--fmkal-text-primary)]">
+                    {metrics.v2Gateway.activeSyncGroups}
+                  </p>
+                </div>
+                <div className="rounded-xl p-3 bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-subtle)]">
+                  <p className="text-[11px] text-[var(--fmkal-text-muted)]">
+                    {t('system.v2Gateway.activeDeviceShares')}
+                  </p>
+                  <p className="mt-1 text-lg font-semibold font-mono tabular-nums text-[var(--fmkal-text-primary)]">
+                    {metrics.v2Gateway.activeDeviceShares}
+                  </p>
+                </div>
+              </div>
+            </AmbientGlowCard>
+          )}
 
           {/* Storage Pools */}
           <AmbientGlowCard glow="amber" glowIntensity="subtle" padding="md">

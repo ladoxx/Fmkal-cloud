@@ -76,6 +76,7 @@ const VALID_CONTROL_TABS: readonly ControlHubTab[] = [
   'settings',
   'security',
   'activity',
+  'storage',
   'admin',
   'system',
 ];

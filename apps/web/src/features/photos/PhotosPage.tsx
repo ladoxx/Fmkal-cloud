@@ -48,6 +48,7 @@ import {
 import { isApiError } from '../../lib/apiClient';
 import { useAuth } from '../../stores/authStore';
 import { fetchFileBlob } from '../files/filesApi';
+import { DeviceMediaStrip } from '../devices/DeviceMediaStrip';
 import {
   addAlbumItems,
   createAlbum,
@@ -615,6 +616,9 @@ export function PhotosPage() {
           </GlassButton>
         </div>
       </section>
+
+      {/* Connected Devices Media Strip (v2) */}
+      <DeviceMediaStrip kind="photos" />
 
       {/* Tabs & Controls */}
       <AmbientGlowCard glow="purple" glowIntensity="subtle" padding="sm">

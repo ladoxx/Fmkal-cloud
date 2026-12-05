@@ -37,6 +37,7 @@ import {
   type PendingDeviceOperationDto,
   type PlacementPolicy,
   type PublicDeviceShareInfoDto,
+  type ResolveUnifiedTargetResponse,
   type StorageDeviceDto,
   type UnifiedDeviceEntryDto,
   type UnifiedFilesResponse,
@@ -62,6 +63,7 @@ import type {
   P2PIceCandidateDto,
   P2POfferDto,
   PublicDeviceShareDownloadDto,
+  ResolveUnifiedTargetDto,
   UpdateDeviceDto,
   UpdateDeviceRootDto,
 } from './dto/devices.dto';
@@ -2439,6 +2441,28 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     });
 
     return eligible[0].target;
+  }
+
+  async resolveUnifiedTarget(
+    currentUser: AuthenticatedUser,
+    dto: ResolveUnifiedTargetDto,
+  ): Promise<ResolveUnifiedTargetResponse> {
+    this.assertNotDemo(currentUser);
+
+    const target = await this.selectUploadTarget(currentUser.sub, {
+      policy: dto.policy,
+      deviceId: dto.deviceId,
+      rootId: dto.rootId,
+      fileSizeBytes: dto.fileSizeBytes,
+    });
+
+    return {
+      policy: dto.policy,
+      deviceId: target.deviceId,
+      deviceName: target.deviceName,
+      rootId: target.rootId,
+      rootLabel: target.rootLabel,
+    };
   }
 
   async uploadUnifiedFile(

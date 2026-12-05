@@ -27,6 +27,7 @@ import {
 } from '../../design-system';
 import { isApiError } from '../../lib/apiClient';
 import { useMusicPlayer } from '../../stores/musicPlayerStore';
+import { DeviceMediaStrip } from '../devices/DeviceMediaStrip';
 import {
   addTracksToPlaylist,
   createMusicPlaylist,
@@ -384,6 +385,9 @@ export function MusicPage() {
           </GlassButton>
         </div>
       </section>
+
+      {/* Connected Devices Media Strip (v2) */}
+      <DeviceMediaStrip kind="music" />
 
       {/* Tabs & Search */}
       <AmbientGlowCard glow="emerald" glowIntensity="subtle" padding="sm">

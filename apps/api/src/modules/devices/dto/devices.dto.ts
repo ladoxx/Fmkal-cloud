@@ -3,6 +3,7 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -31,6 +32,8 @@ import {
   type E2EUploadInitRequest,
   type P2PIceCandidateRequest,
   type P2POfferRequest,
+  type PlacementPolicy,
+  type ResolveUnifiedTargetRequest,
   type UpdateDeviceRequest,
   type UpdateDeviceRootRequest,
 } from '@fmkal/shared';
@@ -301,4 +304,21 @@ export class PublicDeviceShareDownloadDto {
   @IsString()
   @MaxLength(128)
   password?: string;
+}
+
+export class ResolveUnifiedTargetDto implements ResolveUnifiedTargetRequest {
+  @IsIn(['AUTO', 'MANUAL'])
+  policy!: PlacementPolicy;
+
+  @IsOptional()
+  @IsUUID()
+  deviceId?: string;
+
+  @IsOptional()
+  @IsUUID()
+  rootId?: string;
+
+  @IsInt()
+  @Min(0)
+  fileSizeBytes!: number;
 }

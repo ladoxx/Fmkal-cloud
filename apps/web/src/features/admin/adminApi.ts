@@ -7,6 +7,7 @@ import type {
   AdminSystemSettingsDto,
   AdminUpdateUserRequest,
   AdminUserItemDto,
+  AdminV2OverviewDto,
   CreateGroupRequest,
   DemoStatusDto,
   EmailTemplateDto,
@@ -286,4 +287,36 @@ export async function resetDemoNow(
     method: 'POST',
     headers: approvalHeaders(masterApprovalPin),
   });
+}
+
+export async function getAdminV2Overview(): Promise<AdminV2OverviewDto> {
+  return apiRequest<AdminV2OverviewDto>('/admin/v2/overview', {
+    method: 'GET',
+  });
+}
+
+export async function revokeAdminV2Device(
+  id: string,
+  masterApprovalPin?: string,
+): Promise<void> {
+  await apiRequest<unknown>(
+    `/admin/v2/devices/${encodeURIComponent(id)}/revoke`,
+    {
+      method: 'POST',
+      headers: approvalHeaders(masterApprovalPin),
+    },
+  );
+}
+
+export async function deleteAdminV2Share(
+  shareId: string,
+  masterApprovalPin?: string,
+): Promise<void> {
+  await apiRequest<unknown>(
+    `/admin/v2/shares/${encodeURIComponent(shareId)}`,
+    {
+      method: 'DELETE',
+      headers: approvalHeaders(masterApprovalPin),
+    },
+  );
 }

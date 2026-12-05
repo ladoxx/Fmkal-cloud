@@ -8,13 +8,17 @@ import {
 } from '@nestjs/common';
 import {
   DEMO_QUOTA_BYTES,
+  DeviceStatus,
+  DeviceStorageMode,
   StoragePoolType,
+  SyncConflictPolicy,
   UserRole,
   type AdminAuditLogItemDto,
   type AdminGroupDto,
   type AdminSessionItemDto,
   type AdminSystemSettingsDto,
   type AdminUserItemDto,
+  type AdminV2OverviewDto,
   type EmailTemplateDto,
   type PublicLinkDto,
   type SmtpConfigDto,
@@ -25,6 +29,7 @@ import * as fsp from 'fs/promises';
 import * as path from 'path';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import { AgentGatewayService } from '../devices/agent-gateway.service';
 import { CryptoService } from '../security/crypto.service';
 import { MailService } from '../security/mail.service';
 import { StorageEngineService } from '../storage/storage-engine.service';
@@ -54,6 +59,7 @@ export class AdminService {
     private readonly crypto: CryptoService,
     private readonly mailService: MailService,
     private readonly storageEngine: StorageEngineService,
+    private readonly agentGateway: AgentGatewayService,
   ) {}
 
   // ==========================================================================
@@ -807,6 +813,8 @@ export class AdminService {
         ? config.demoLastResetAt.toISOString()
         : null,
       hasMasterApprovalPin: Boolean(config?.superAdminApprovalHash),
+      centralStorageEnabledForUsers:
+        config?.centralStorageEnabledForUsers ?? false,
     };
   }
 
@@ -822,6 +830,8 @@ export class AdminService {
         siteName: dto.siteName?.trim() ?? 'FMKAL Cloud',
         maintenanceMode: dto.maintenanceMode ?? false,
         demoResetIntervalMin: dto.demoResetIntervalMin ?? 60,
+        centralStorageEnabledForUsers:
+          dto.centralStorageEnabledForUsers ?? false,
       },
       update: {
         ...(dto.siteName !== undefined ? { siteName: dto.siteName.trim() } : {}),
@@ -830,6 +840,11 @@ export class AdminService {
           : {}),
         ...(dto.demoResetIntervalMin !== undefined
           ? { demoResetIntervalMin: dto.demoResetIntervalMin }
+          : {}),
+        ...(dto.centralStorageEnabledForUsers !== undefined
+          ? {
+              centralStorageEnabledForUsers: dto.centralStorageEnabledForUsers,
+            }
           : {}),
       },
     });
@@ -844,6 +859,7 @@ export class AdminService {
         siteName: updated.siteName,
         maintenanceMode: updated.maintenanceMode,
         demoResetIntervalMin: updated.demoResetIntervalMin,
+        centralStorageEnabledForUsers: updated.centralStorageEnabledForUsers,
       },
     );
 
@@ -855,7 +871,165 @@ export class AdminService {
         ? updated.demoLastResetAt.toISOString()
         : null,
       hasMasterApprovalPin: Boolean(updated.superAdminApprovalHash),
+      centralStorageEnabledForUsers: updated.centralStorageEnabledForUsers,
     };
+  }
+
+  // ==========================================================================
+  // V2 PERSONAL CLOUD OVERVIEW & EMERGENCY CONTROLS
+  // ==========================================================================
+
+  async getV2Overview(): Promise<AdminV2OverviewDto> {
+    const [devices, shares, syncGroups] = await Promise.all([
+      this.prisma.storageDevice.findMany({
+        include: {
+          owner: { select: { username: true } },
+          _count: { select: { allowedRoots: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.devicePublicShare.findMany({
+        where: { isActive: true },
+        include: {
+          owner: { select: { username: true } },
+          device: { select: { name: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.syncGroup.findMany({
+        include: {
+          owner: { select: { username: true } },
+          _count: { select: { members: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    return {
+      devices: devices.map((device) => ({
+        id: device.id,
+        ownerId: device.ownerId,
+        ownerUsername: device.owner.username,
+        name: device.name,
+        os: device.os,
+        arch: device.arch,
+        agentVersion: device.agentVersion,
+        status: device.status as DeviceStatus,
+        isOnline: this.agentGateway.isDeviceConnected(device.id),
+        storageMode: device.storageMode as DeviceStorageMode,
+        totalBytes:
+          device.totalBytes !== null ? device.totalBytes.toString() : null,
+        freeBytes:
+          device.freeBytes !== null ? device.freeBytes.toString() : null,
+        rootsCount: device._count.allowedRoots,
+        lastSeenAt: device.lastSeenAt ? device.lastSeenAt.toISOString() : null,
+        createdAt: device.createdAt.toISOString(),
+      })),
+      shares: shares.map((share) => ({
+        id: share.id,
+        ownerId: share.ownerId,
+        ownerUsername: share.owner.username,
+        deviceId: share.deviceId,
+        deviceName: share.device.name,
+        fileName: share.fileName,
+        token: share.token,
+        hasPassword: share.passwordHash !== null,
+        expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
+        maxDownloads: share.maxDownloads,
+        downloadCount: share.downloadCount,
+        isActive: share.isActive,
+        createdAt: share.createdAt.toISOString(),
+      })),
+      syncGroups: syncGroups.map((group) => ({
+        id: group.id,
+        ownerId: group.ownerId,
+        ownerUsername: group.owner.username,
+        name: group.name,
+        conflictPolicy: group.conflictPolicy as SyncConflictPolicy,
+        isActive: group.isActive,
+        membersCount: group._count.members,
+        lastSyncedAt: group.lastSyncedAt
+          ? group.lastSyncedAt.toISOString()
+          : null,
+        createdAt: group.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  async revokeV2Device(
+    actor: AuthenticatedUser,
+    deviceId: string,
+    meta: AdminRequestMeta,
+  ): Promise<{ revoked: boolean; id: string }> {
+    const device = await this.prisma.storageDevice.findUnique({
+      where: { id: deviceId },
+      select: { id: true, ownerId: true, name: true, revokedAt: true },
+    });
+
+    if (!device) {
+      throw new NotFoundException({
+        code: 'DEVICE_NOT_FOUND',
+        messageKey: 'devices.errors.deviceNotFound',
+      });
+    }
+
+    await this.prisma.storageDevice.update({
+      where: { id: device.id },
+      data: {
+        status: DeviceStatus.REVOKED,
+        revokedAt: device.revokedAt ?? new Date(),
+      },
+    });
+
+    this.agentGateway.disconnectDevice(device.id, 'ADMIN_REVOKED');
+
+    await this.writeAudit(
+      actor,
+      'ADMIN_DEVICE_REVOKED',
+      'StorageDevice',
+      device.id,
+      meta,
+      { ownerId: device.ownerId, name: device.name },
+    );
+
+    return { revoked: true, id: device.id };
+  }
+
+  async deleteV2Share(
+    actor: AuthenticatedUser,
+    shareId: string,
+    meta: AdminRequestMeta,
+  ): Promise<{ deleted: boolean; id: string }> {
+    const share = await this.prisma.devicePublicShare.findUnique({
+      where: { id: shareId },
+      select: { id: true, ownerId: true, deviceId: true, fileName: true },
+    });
+
+    if (!share) {
+      throw new NotFoundException({
+        code: 'DEVICE_SHARE_NOT_FOUND',
+        messageKey: 'devices.errors.shareNotFound',
+      });
+    }
+
+    await this.prisma.devicePublicShare.delete({
+      where: { id: share.id },
+    });
+
+    await this.writeAudit(
+      actor,
+      'ADMIN_DEVICE_SHARE_REVOKED',
+      'DevicePublicShare',
+      share.id,
+      meta,
+      {
+        ownerId: share.ownerId,
+        deviceId: share.deviceId,
+        fileName: share.fileName,
+      },
+    );
+
+    return { deleted: true, id: share.id };
   }
 
   // ==========================================================================

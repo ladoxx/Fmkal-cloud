@@ -139,6 +139,19 @@ export class StorageEngineService {
       };
     }
 
+    if (requireWritable && role === UserRole.USER) {
+      const config = await this.prisma.systemConfig.findUnique({
+        where: { id: 'default' },
+        select: { centralStorageEnabledForUsers: true },
+      });
+      if (!(config?.centralStorageEnabledForUsers ?? false)) {
+        throw new ForbiddenException({
+          code: 'CENTRAL_STORAGE_DISABLED',
+          messageKey: 'devices.errors.centralStorageDisabled',
+        });
+      }
+    }
+
     const pool = options?.storagePoolId
       ? await this.prisma.storagePool.findFirst({
           where: { id: options.storagePoolId, isActive: true },

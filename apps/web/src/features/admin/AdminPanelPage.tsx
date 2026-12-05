@@ -10,6 +10,8 @@ import {
   FlaskConical,
   HardDrive,
   KeyRound,
+  Laptop,
+  Layers,
   Link2,
   Loader2,
   Lock,
@@ -21,20 +23,24 @@ import {
   Save,
   Send,
   Settings,
+  Share2,
   Shield,
   ShieldCheck,
   Trash2,
   UserMinus,
   UserPlus,
   Users,
+  Wifi,
+  WifiOff,
 } from 'lucide-react';
-import { StoragePoolType, UserRole } from '@fmkal/shared';
+import { DeviceStatus, StoragePoolType, UserRole } from '@fmkal/shared';
 import type {
   AdminAuditLogItemDto,
   AdminGroupDto,
   AdminSessionItemDto,
   AdminSystemSettingsDto,
   AdminUserItemDto,
+  AdminV2OverviewDto,
   DemoStatusDto,
   EmailTemplateDto,
   EmailTemplateKey,
@@ -58,7 +64,9 @@ import {
   createStoragePool,
   deleteAdminGroup,
   deleteAdminUser,
+  deleteAdminV2Share,
   getAdminSettings,
+  getAdminV2Overview,
   getDemoStatus,
   getEmailTemplates,
   getSmtpConfig,
@@ -74,6 +82,7 @@ import {
   resetEmailTemplate,
   revokeAdminPublicLink,
   revokeAdminSession,
+  revokeAdminV2Device,
   testEmailTemplate,
   updateAdminSettings,
   updateAdminUser,
@@ -82,7 +91,14 @@ import {
   updateSmtpConfig,
 } from './adminApi';
 
-export type AdminTab = 'users' | 'groups' | 'storage' | 'audit' | 'demo' | 'system';
+export type AdminTab =
+  | 'users'
+  | 'groups'
+  | 'storage'
+  | 'devices-v2'
+  | 'audit'
+  | 'demo'
+  | 'system';
 
 export interface AdminPanelPageProps {
   readonly initialTab?: AdminTab;
@@ -190,6 +206,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
   );
   const [demoStatus, setDemoStatus] = useState<DemoStatusDto | null>(null);
   const [settings, setSettings] = useState<AdminSystemSettingsDto | null>(null);
+  const [v2Overview, setV2Overview] = useState<AdminV2OverviewDto | null>(null);
   const [smtpConfig, setSmtpConfig] = useState<SmtpConfigDto | null>(null);
 
   // Create User form state
@@ -224,6 +241,8 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
   const [siteName, setSiteName] = useState<string>('');
   const [maintenanceMode, setMaintenanceMode] = useState<boolean>(false);
   const [demoIntervalMin, setDemoIntervalMin] = useState<string>('60');
+  const [centralStorageEnabledForUsers, setCentralStorageEnabledForUsers] =
+    useState<boolean>(true);
 
   // Super Admin Master PIN update state
   const [pinCurrentPassword, setPinCurrentPassword] = useState<string>('');
@@ -316,6 +335,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         logsData,
         demoData,
         settingsData,
+        v2OverviewData,
         smtpData,
         templatesData,
       ] = await Promise.all([
@@ -327,6 +347,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         listAdminAuditLogs(),
         getDemoStatus(),
         getAdminSettings(),
+        getAdminV2Overview(),
         isSuperAdmin ? getSmtpConfig() : Promise.resolve(null),
         isSuperAdmin ? getEmailTemplates() : Promise.resolve([]),
       ]);
@@ -339,9 +360,13 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
       setAuditLogs(logsData);
       setDemoStatus(demoData);
       setSettings(settingsData);
+      setV2Overview(v2OverviewData);
       setSiteName(settingsData.siteName);
       setMaintenanceMode(settingsData.maintenanceMode);
       setDemoIntervalMin(String(settingsData.demoResetIntervalMin));
+      setCentralStorageEnabledForUsers(
+        settingsData.centralStorageEnabledForUsers,
+      );
 
       if (smtpData) {
         setSmtpConfig(smtpData);
@@ -609,6 +634,31 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
     });
   };
 
+  // --- Tab: v2 Devices & Shares Emergency Controls ---
+  const handleRevokeV2Device = (deviceId: string): void => {
+    runAdminMutation(async (pin) => {
+      setBusyId(`v2-device-${deviceId}`);
+      try {
+        await revokeAdminV2Device(deviceId, pin);
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  const handleDeleteV2Share = (shareId: string): void => {
+    runAdminMutation(async (pin) => {
+      setBusyId(`v2-share-${shareId}`);
+      try {
+        await deleteAdminV2Share(shareId, pin);
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
   // --- Tab 5: Demo Sandbox ---
   const handleProvisionDemo = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
@@ -657,10 +707,12 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
             maintenanceMode,
             demoResetIntervalMin:
               Number.isFinite(interval) && interval > 0 ? interval : undefined,
+            centralStorageEnabledForUsers,
           },
           pin,
         );
         setSettings(updated);
+        setCentralStorageEnabledForUsers(updated.centralStorageEnabledForUsers);
       } finally {
         setBusyId(null);
       }
@@ -859,6 +911,11 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                 id: 'storage',
                 label: t('admin.storageTab'),
                 icon: <HardDrive size={14} />,
+              },
+              {
+                id: 'devices-v2',
+                label: t('admin.tabDevicesV2'),
+                icon: <Laptop size={14} />,
               },
               {
                 id: 'audit',
@@ -1361,6 +1418,227 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
             </form>
           </AmbientGlowCard>
         </div>
+      ) : activeTab === 'devices-v2' ? (
+        /* TAB: v2 DEVICES, SHARES & SYNC GROUPS */
+        <div className="flex flex-col gap-5">
+          {/* All Users' v2 Storage Devices */}
+          <AmbientGlowCard glow="cyan" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-3 flex items-center gap-2">
+              <Laptop size={15} className="text-[var(--fmkal-glow-cyan)]" aria-hidden="true" />
+              <span>
+                {t('admin.v2.devicesTitle')} ({v2Overview?.devices.length ?? 0})
+              </span>
+            </h2>
+            {!v2Overview || v2Overview.devices.length === 0 ? (
+              <p className="py-6 text-center text-xs text-[var(--fmkal-text-secondary)]">
+                {t('admin.v2.noDevices')}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse min-w-[720px]">
+                  <thead>
+                    <tr className="border-b border-[var(--fmkal-surface-divider)] text-[11px] uppercase tracking-wider text-[var(--fmkal-text-muted)]">
+                      <th className="py-2.5 pr-3">{t('admin.v2.owner')}</th>
+                      <th className="py-2.5 px-3">{t('admin.v2.device')}</th>
+                      <th className="py-2.5 px-3">{t('admin.v2.platform')}</th>
+                      <th className="py-2.5 px-3">{t('admin.v2.status')}</th>
+                      <th className="py-2.5 px-3">{t('admin.v2.mode')}</th>
+                      <th className="py-2.5 px-3">{t('admin.v2.capacity')}</th>
+                      <th className="py-2.5 px-3">{t('admin.v2.roots')}</th>
+                      <th className="py-2.5 pl-3 text-right">{t('files.actionsColumn')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--fmkal-surface-divider)]">
+                    {v2Overview.devices.map((dev) => {
+                      const isRevoked = dev.status === DeviceStatus.REVOKED;
+                      const isOnline = !isRevoked && dev.isOnline;
+                      return (
+                        <tr key={dev.id} className="hover:bg-[var(--fmkal-surface-pill-hover)]">
+                          <td className="py-2.5 pr-3 font-medium text-[var(--fmkal-text-primary)] whitespace-nowrap">
+                            @{dev.ownerUsername}
+                          </td>
+                          <td className="py-2.5 px-3 font-medium text-[var(--fmkal-text-primary)]">
+                            {dev.name}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[var(--fmkal-text-secondary)] whitespace-nowrap">
+                            {dev.os}/{dev.arch}
+                            {dev.agentVersion ? ` · v${dev.agentVersion}` : ''}
+                          </td>
+                          <td className="py-2.5 px-3 whitespace-nowrap">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium ${
+                                isRevoked
+                                  ? 'bg-[var(--fmkal-accent-danger-soft)] text-[var(--fmkal-accent-danger)]'
+                                  : isOnline
+                                    ? 'bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]'
+                                    : 'bg-[var(--fmkal-surface-input)] text-[var(--fmkal-text-muted)]'
+                              }`}
+                            >
+                              {isOnline ? (
+                                <Wifi size={10} aria-hidden="true" />
+                              ) : (
+                                <WifiOff size={10} aria-hidden="true" />
+                              )}
+                              {isRevoked
+                                ? t('devices.statusRevoked')
+                                : isOnline
+                                  ? t('devices.statusOnline')
+                                  : t('devices.statusOffline')}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[11px] text-[var(--fmkal-text-secondary)] whitespace-nowrap">
+                            {dev.storageMode}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[var(--fmkal-text-secondary)] whitespace-nowrap">
+                            {formatBytes(dev.freeBytes)} / {formatBytes(dev.totalBytes)}
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-[var(--fmkal-text-primary)]">
+                            {dev.rootsCount}
+                          </td>
+                          <td className="py-2.5 pl-3 text-right">
+                            {!isRevoked && (
+                              <GlassButton
+                                variant="danger"
+                                size="sm"
+                                loading={busyId === `v2-device-${dev.id}`}
+                                onClick={() => handleRevokeV2Device(dev.id)}
+                                leftIcon={<Trash2 size={12} />}
+                              >
+                                {t('admin.v2.revokeDevice')}
+                              </GlassButton>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </AmbientGlowCard>
+
+          {/* All Active Device Public Shares */}
+          <AmbientGlowCard glow="amber" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-3 flex items-center gap-2">
+              <Share2 size={15} className="text-[var(--fmkal-glow-amber)]" aria-hidden="true" />
+              <span>
+                {t('admin.v2.sharesTitle')} ({v2Overview?.shares.length ?? 0})
+              </span>
+            </h2>
+            {!v2Overview || v2Overview.shares.length === 0 ? (
+              <p className="py-6 text-center text-xs text-[var(--fmkal-text-secondary)]">
+                {t('admin.v2.noShares')}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse min-w-[680px]">
+                  <thead>
+                    <tr className="border-b border-[var(--fmkal-surface-divider)] text-[11px] uppercase tracking-wider text-[var(--fmkal-text-muted)]">
+                      <th className="py-2.5 pr-3">{t('admin.v2.owner')}</th>
+                      <th className="py-2.5 px-3">{t('admin.v2.device')}</th>
+                      <th className="py-2.5 px-3">{t('devices.browser.colName')}</th>
+                      <th className="py-2.5 px-3">{t('admin.v2.downloads')}</th>
+                      <th className="py-2.5 px-3">{t('admin.v2.expiresAt')}</th>
+                      <th className="py-2.5 pl-3 text-right">{t('files.actionsColumn')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--fmkal-surface-divider)]">
+                    {v2Overview.shares.map((share) => (
+                      <tr key={share.id} className="hover:bg-[var(--fmkal-surface-pill-hover)]">
+                        <td className="py-2.5 pr-3 font-medium text-[var(--fmkal-text-primary)] whitespace-nowrap">
+                          @{share.ownerUsername}
+                        </td>
+                        <td className="py-2.5 px-3 text-[var(--fmkal-text-secondary)] whitespace-nowrap">
+                          {share.deviceName}
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-[var(--fmkal-text-primary)] max-w-[240px] truncate">
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="truncate">{share.fileName}</span>
+                            {share.hasPassword && (
+                              <Lock
+                                size={11}
+                                className="text-[var(--fmkal-accent-warning)] shrink-0"
+                                aria-hidden="true"
+                              />
+                            )}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[var(--fmkal-text-secondary)] whitespace-nowrap">
+                          {share.downloadCount}
+                          {share.maxDownloads !== null ? ` / ${share.maxDownloads}` : ''}
+                        </td>
+                        <td className="py-2.5 px-3 text-[var(--fmkal-text-secondary)] whitespace-nowrap">
+                          {share.expiresAt ? formatDateTime(share.expiresAt) : t('sharing.noExpiry')}
+                        </td>
+                        <td className="py-2.5 pl-3 text-right">
+                          <GlassButton
+                            variant="danger"
+                            size="sm"
+                            loading={busyId === `v2-share-${share.id}`}
+                            onClick={() => handleDeleteV2Share(share.id)}
+                            leftIcon={<Trash2 size={12} />}
+                          >
+                            {t('admin.v2.revokeShare')}
+                          </GlassButton>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </AmbientGlowCard>
+
+          {/* All Sync Groups */}
+          <AmbientGlowCard glow="purple" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-3 flex items-center gap-2">
+              <Layers size={15} className="text-[var(--fmkal-glow-purple)]" aria-hidden="true" />
+              <span>
+                {t('admin.v2.syncGroupsTitle')} ({v2Overview?.syncGroups.length ?? 0})
+              </span>
+            </h2>
+            {!v2Overview || v2Overview.syncGroups.length === 0 ? (
+              <p className="py-6 text-center text-xs text-[var(--fmkal-text-secondary)]">
+                {t('admin.v2.noSyncGroups')}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse min-w-[600px]">
+                  <thead>
+                    <tr className="border-b border-[var(--fmkal-surface-divider)] text-[11px] uppercase tracking-wider text-[var(--fmkal-text-muted)]">
+                      <th className="py-2.5 pr-3">{t('admin.v2.owner')}</th>
+                      <th className="py-2.5 px-3">{t('admin.groupName')}</th>
+                      <th className="py-2.5 px-3">{t('admin.v2.conflictPolicy')}</th>
+                      <th className="py-2.5 px-3">{t('admin.v2.members')}</th>
+                      <th className="py-2.5 pl-3 text-right">{t('admin.v2.lastSynced')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--fmkal-surface-divider)]">
+                    {v2Overview.syncGroups.map((sg) => (
+                      <tr key={sg.id} className="hover:bg-[var(--fmkal-surface-pill-hover)]">
+                        <td className="py-2.5 pr-3 font-medium text-[var(--fmkal-text-primary)] whitespace-nowrap">
+                          @{sg.ownerUsername}
+                        </td>
+                        <td className="py-2.5 px-3 font-medium text-[var(--fmkal-text-primary)]">
+                          {sg.name}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[11px] text-[var(--fmkal-text-secondary)]">
+                          {sg.conflictPolicy}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[var(--fmkal-text-primary)]">
+                          {sg.membersCount}
+                        </td>
+                        <td className="py-2.5 pl-3 text-right text-[var(--fmkal-text-secondary)] whitespace-nowrap">
+                          {formatDateTime(sg.lastSyncedAt)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </AmbientGlowCard>
+        </div>
       ) : activeTab === 'audit' ? (
         /* TAB 4: SECURITY & AUDIT */
         <div className="flex flex-col gap-5">
@@ -1604,6 +1882,17 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                   className="h-4 w-4 rounded accent-[var(--fmkal-accent-warning)]"
                 />
                 <span>{t('admin.maintenanceMode')}</span>
+              </label>
+              <label className="sm:col-span-2 inline-flex items-center gap-2.5 text-xs font-medium text-[var(--fmkal-text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={centralStorageEnabledForUsers}
+                  onChange={(e) =>
+                    setCentralStorageEnabledForUsers(e.target.checked)
+                  }
+                  className="h-4 w-4 rounded accent-[var(--fmkal-accent-electric)]"
+                />
+                <span>{t('admin.centralStorageEnabledForUsers')}</span>
               </label>
               <div className="sm:col-span-2 flex justify-end">
                 <GlassButton

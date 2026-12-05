@@ -30,6 +30,7 @@ import {
   GlassInput,
 } from '../../design-system';
 import { isApiError } from '../../lib/apiClient';
+import { DeviceMediaStrip } from '../devices/DeviceMediaStrip';
 import {
   createVideoStreamToken,
   fetchSubtitleVttUrl,
@@ -433,6 +434,9 @@ export function VideoCenterPage({ onOpenSharing }: VideoCenterPageProps) {
           {scanning ? t('video.scanning') : t('video.scanVideos')}
         </GlassButton>
       </section>
+
+      {/* Connected Devices Media Strip (v2) */}
+      <DeviceMediaStrip kind="video" />
 
       {/* Tabs, Search & Folder Chips */}
       <AmbientGlowCard glow="crimson" glowIntensity="subtle" padding="sm">

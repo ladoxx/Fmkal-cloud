@@ -63,7 +63,16 @@
     "quickActions": "Quick Actions",
     "customizeDashboard": "Customize Dashboard",
     "storageAnalytics": "Storage Analytics",
-    "modulesOverview": "Modules Overview"
+    "modulesOverview": "Modules Overview",
+    "v2Pool": {
+      "title": "v2 Distributed Storage Pool",
+      "subtitle": "Live capacity across your connected devices and offline queue status.",
+      "onlineDevices": "Online Devices",
+      "totalCapacity": "Total Capacity",
+      "freeCapacity": "Free Capacity",
+      "pendingOps": "Pending Ops",
+      "openDevices": "My Devices"
+    }
   },
   "security": {
     "verifyIdentity": "Verify Your Identity",
@@ -323,7 +332,8 @@
     "filesSection": "Files",
     "modulesSection": "Modules",
     "noResults": "No results found matching your search.",
-    "minCharsHint": "Enter at least 2 characters to search."
+    "minCharsHint": "Enter at least 2 characters to search.",
+    "deviceFilesSection": "Connected Device Files (v2)"
   },
   "activity": {
     "title": "Activity Feed",
@@ -387,7 +397,12 @@
     "postComment": "Post Comment",
     "noComments": "No comments yet.",
     "demoSharingLocked": "Public link creation and sharing are disabled in the isolated Demo account.",
-    "privacyNote": "Privacy rule: Shared folders always remain in the owner's space. No global user directory is exposed; sharing works only via Contacts, Group members, or exact @username / email match."
+    "privacyNote": "Privacy rule: Shared folders always remain in the owner's space. No global user directory is exposed; sharing works only via Contacts, Group members, or exact @username / email match.",
+    "deviceSharesTab": "Device Shares (v2)",
+    "noDeviceShares": "No active share links created from your connected devices yet.",
+    "downloadsLabel": "Downloads",
+    "expiresLabel": "Expires",
+    "noExpiry": "No expiry"
   },
   "admin": {
     "title": "Admin Panel",
@@ -458,7 +473,33 @@
     "approvalModalTitle": "Super Admin Approval Required",
     "approvalModalSubtitle": "Enter the Super Admin Change Approval Password to apply this administrative change.",
     "approvalPinPlaceholder": "Enter Change Approval Password",
-    "approvalConfirm": "Approve & Apply"
+    "approvalConfirm": "Approve & Apply",
+    "centralStorageEnabledForUsers": "Allow central server storage for standard users",
+    "tabDevicesV2": "v2 Devices & Shares",
+    "storageCardTitle": "External SSD & Local Server Storage Pools",
+    "storageCardDesc": "Attach external SSDs or local server directories as storage pools, switch the default disk, and monitor mount status.",
+    "v2": {
+      "devicesTitle": "All User Devices (v2 Storage Agent)",
+      "noDevices": "No registered v2 storage devices yet.",
+      "owner": "Owner",
+      "device": "Device",
+      "platform": "Platform",
+      "mode": "Mode",
+      "capacity": "Capacity",
+      "roots": "Folders",
+      "status": "Status",
+      "revokeDevice": "Revoke",
+      "sharesTitle": "Active Device Shares (v2)",
+      "noShares": "No active device file shares.",
+      "downloads": "Downloads",
+      "expiresAt": "Expires",
+      "revokeShare": "Revoke Share",
+      "syncGroupsTitle": "Sync Groups (v2)",
+      "noSyncGroups": "No sync groups configured yet.",
+      "conflictPolicy": "Conflict Policy",
+      "members": "Members",
+      "lastSynced": "Last Synced"
+    }
   },
   "photos": {
     "title": "Photos",
@@ -852,7 +893,15 @@
     "smtpTestEmailPlaceholder": "Recipient email for test message",
     "sendTestEmail": "Send Test Email",
     "sendingTestEmail": "Sending...",
-    "testEmailSent": "Test email sent successfully."
+    "testEmailSent": "Test email sent successfully.",
+    "v2Gateway": {
+      "title": "v2 Distributed Storage Gateway",
+      "gatewayOnline": "/agent-ws Gateway Online",
+      "connectedAgents": "Connected Go Agents",
+      "pendingOps": "Pending Offline Ops",
+      "activeSyncGroups": "Active Sync Groups",
+      "activeDeviceShares": "Active Device Shares"
+    }
   },
   "publicShare": {
     "title": "Public Share",
@@ -996,7 +1045,8 @@
       "emptyEntriesTitle": "No matching files or folders",
       "emptyEntriesDesc": "Try clearing your search or device filters, or upload new files to the distributed pool above.",
       "demoUploadNotice": "Uploading and deleting files in the distributed device pool are disabled for demo accounts.",
-      "itemCount": "Showing {{count}} item(s)"
+      "itemCount": "Showing {{count}} item(s)",
+      "dropHint": "Drag and drop files here to upload to the selected device/pool"
     },
     "operations": {
       "title": "Pending & Recent Operations",
@@ -1141,7 +1191,15 @@
       "rootReadOnly": "This folder is configured as read-only.",
       "deviceNotFound": "Device not found.",
       "invalidLocalPath": "Invalid local folder path.",
-      "invalidQuotaBytes": "Invalid quota value."
+      "invalidQuotaBytes": "Invalid quota value.",
+      "centralStorageDisabled": "Central server storage is disabled for standard users by the administrator. Please use the My Devices (v2) storage pool."
+    },
+    "mediaStrip": {
+      "title": "Media on Connected Devices (v2)",
+      "collapse": "Collapse",
+      "expand": "Expand",
+      "downloadAction": "Download",
+      "offlineNotice": "Device offline"
     }
   }
 }

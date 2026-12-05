@@ -1,5 +1,8 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import {
+  DeviceOpStatus,
+  DeviceStatus,
+  DeviceStorageMode,
   UserRole,
   type DashboardSummaryResponse,
   type DashboardWidgetConfig,
@@ -15,6 +18,7 @@ import {
   type StorageAnalyticsResponse,
   type StorageByTypeEntry,
   type StorageFileCategory,
+  type UnifiedDeviceEntryDto,
   type UserStorageBreakdown,
 } from '@fmkal/shared';
 import type { AuditLog, FileItem, Folder, Prisma } from '@prisma/client';
@@ -127,6 +131,8 @@ export class DashboardService {
       favoriteFiles,
       recentAudits,
       byUser,
+      userDevices,
+      pendingOpsCount,
     ] = await Promise.all([
       this.prisma.fileItem.findMany({
         where: {
@@ -192,11 +198,41 @@ export class DashboardService {
       this.isAdminRole(user.role)
         ? this.getUserStorageBreakdown()
         : Promise.resolve<UserStorageBreakdown[] | undefined>(undefined),
+      this.prisma.storageDevice.findMany({
+        where: {
+          ownerId: user.sub,
+          status: { not: DeviceStatus.REVOKED },
+          revokedAt: null,
+        },
+        select: {
+          status: true,
+          totalBytes: true,
+          freeBytes: true,
+        },
+      }),
+      this.prisma.pendingDeviceOperation.count({
+        where: {
+          ownerId: user.sub,
+          status: DeviceOpStatus.PENDING,
+        },
+      }),
     ]);
 
     const byType = this.computeByType(allFiles);
     const largestFolders = this.computeLargestFolders(allFolders, allFiles);
     const monthlyGrowth = this.computeMonthlyGrowth(allFiles);
+
+    const v2TotalBytes = userDevices.reduce(
+      (sum, d) => sum + (d.totalBytes ?? 0n),
+      0n,
+    );
+    const v2FreeBytes = userDevices.reduce(
+      (sum, d) => sum + (d.freeBytes ?? 0n),
+      0n,
+    );
+    const v2OnlineDevices = userDevices.filter(
+      (d) => d.status === DeviceStatus.ONLINE,
+    ).length;
 
     const analytics: StorageAnalyticsResponse = {
       usedBytes: dbUser.usedBytes.toString(),
@@ -216,6 +252,13 @@ export class DashboardService {
       favoriteFiles: favoriteFiles.map((f) => this.toFileDto(f)),
       recentActivities: recentAudits.map((a) => this.toAuditDto(a)),
       layout: this.parseStoredLayout(dbUser.dashboardLayout),
+      v2Pool: {
+        totalDevices: userDevices.length,
+        onlineDevices: v2OnlineDevices,
+        totalBytes: v2TotalBytes.toString(),
+        freeBytes: v2FreeBytes.toString(),
+        pendingOpsCount,
+      },
     };
   }
 
@@ -264,11 +307,12 @@ export class DashboardService {
         query,
         folders: [],
         files: [],
+        deviceFiles: [],
         totalCount: 0,
       };
     }
 
-    const [folders, files] = await Promise.all([
+    const [folders, files, rawDeviceEntries] = await Promise.all([
       this.prisma.folder.findMany({
         where: {
           ownerId: user.sub,
@@ -303,13 +347,68 @@ export class DashboardService {
         orderBy: { updatedAt: 'desc' },
         take: 20,
       }),
+      this.prisma.deviceFileEntry.findMany({
+        where: {
+          device: {
+            ownerId: user.sub,
+            status: { not: DeviceStatus.REVOKED },
+            revokedAt: null,
+          },
+          root: {
+            isActive: true,
+          },
+          name: {
+            contains: query,
+            mode: 'insensitive',
+          },
+        },
+        include: {
+          device: {
+            select: {
+              id: true,
+              name: true,
+              status: true,
+              storageMode: true,
+            },
+          },
+          root: {
+            select: {
+              id: true,
+              label: true,
+              isReadOnly: true,
+            },
+          },
+        },
+        orderBy: { updatedAt: 'desc' },
+        take: 12,
+      }),
     ]);
+
+    const deviceFiles: UnifiedDeviceEntryDto[] = rawDeviceEntries.map(
+      (entry) => ({
+        entryId: entry.id,
+        deviceId: entry.device.id,
+        deviceName: entry.device.name,
+        deviceStatus: entry.device.status as DeviceStatus,
+        storageMode: entry.device.storageMode as DeviceStorageMode,
+        rootId: entry.root.id,
+        rootLabel: entry.root.label,
+        isReadOnly: entry.root.isReadOnly,
+        relativePath: entry.relativePath,
+        name: entry.name,
+        isDir: entry.isDir,
+        sizeBytes: entry.sizeBytes.toString(),
+        mtimeMs: entry.mtimeMs.toString(),
+        sha256: entry.sha256,
+      }),
+    );
 
     return {
       query,
       folders: folders.map((f) => this.toFolderDto(f)),
       files: files.map((f) => this.toFileDto(f)),
-      totalCount: folders.length + files.length,
+      deviceFiles,
+      totalCount: folders.length + files.length + deviceFiles.length,
     };
   }
 

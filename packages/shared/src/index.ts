@@ -420,12 +420,20 @@ export interface DashboardSummaryResponse {
   favoriteFiles: FileItemDto[];
   recentActivities: SecurityAuditItem[];
   layout: DashboardWidgetConfig[];
+  v2Pool?: {
+    totalDevices: number;
+    onlineDevices: number;
+    totalBytes: string;
+    freeBytes: string;
+    pendingOpsCount: number;
+  };
 }
 
 export interface GlobalSearchResult {
   query: string;
   folders: FolderItemDto[];
   files: FileItemDto[];
+  deviceFiles?: UnifiedDeviceEntryDto[];
   totalCount: number;
 }
 
@@ -607,12 +615,66 @@ export interface AdminSystemSettingsDto {
   demoResetIntervalMin: number;
   demoLastResetAt: string | null;
   hasMasterApprovalPin: boolean;
+  centralStorageEnabledForUsers: boolean;
 }
 
 export interface UpdateSystemSettingsRequest {
   siteName?: string;
   maintenanceMode?: boolean;
   demoResetIntervalMin?: number;
+  centralStorageEnabledForUsers?: boolean;
+}
+
+export interface AdminV2DeviceItemDto {
+  id: string;
+  ownerId: string;
+  ownerUsername: string;
+  name: string;
+  os: string;
+  arch: string;
+  agentVersion: string | null;
+  status: DeviceStatus;
+  isOnline: boolean;
+  storageMode: DeviceStorageMode;
+  totalBytes: string | null;
+  freeBytes: string | null;
+  rootsCount: number;
+  lastSeenAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminV2ShareItemDto {
+  id: string;
+  ownerId: string;
+  ownerUsername: string;
+  deviceId: string;
+  deviceName: string;
+  fileName: string;
+  token: string;
+  hasPassword: boolean;
+  expiresAt: string | null;
+  maxDownloads: number | null;
+  downloadCount: number;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface AdminV2SyncGroupItemDto {
+  id: string;
+  ownerId: string;
+  ownerUsername: string;
+  name: string;
+  conflictPolicy: SyncConflictPolicy;
+  isActive: boolean;
+  membersCount: number;
+  lastSyncedAt: string | null;
+  createdAt: string;
+}
+
+export interface AdminV2OverviewDto {
+  devices: AdminV2DeviceItemDto[];
+  shares: AdminV2ShareItemDto[];
+  syncGroups: AdminV2SyncGroupItemDto[];
 }
 
 export interface UpdateMasterApprovalPinRequest {
@@ -1265,6 +1327,13 @@ export interface SystemMetricsDto {
     onlyoffice: boolean;
   };
   storagePools: StoragePoolInfo[];
+  v2Gateway?: {
+    connectedAgents: number;
+    totalDevices: number;
+    pendingOps: number;
+    activeSyncGroups: number;
+    activeDeviceShares: number;
+  };
   timestamp: string;
 }
 
@@ -1462,6 +1531,21 @@ export interface UnifiedUploadResponse {
   selectedDeviceName: string;
   selectedRootId: string;
   selectedRootLabel: string;
+}
+
+export interface ResolveUnifiedTargetRequest {
+  policy: PlacementPolicy;
+  deviceId?: string;
+  rootId?: string;
+  fileSizeBytes: number;
+}
+
+export interface ResolveUnifiedTargetResponse {
+  policy: PlacementPolicy;
+  deviceId: string;
+  deviceName: string;
+  rootId: string;
+  rootLabel: string;
 }
 
 export interface PendingDeviceOperationDto {

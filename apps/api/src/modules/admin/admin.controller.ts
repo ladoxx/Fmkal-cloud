@@ -21,6 +21,7 @@ import {
   type AdminSessionItemDto,
   type AdminSystemSettingsDto,
   type AdminUserItemDto,
+  type AdminV2OverviewDto,
   type ApiResponse,
   type EmailTemplateDto,
   type PublicLinkDto,
@@ -320,6 +321,57 @@ export class AdminController {
     const data = await this.adminService.deletePublicLink(
       actor,
       linkId,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  // --- V2 PERSONAL CLOUD OVERVIEW & EMERGENCY CONTROLS ---
+
+  @Get('v2/overview')
+  async getV2Overview(): Promise<ApiResponse<AdminV2OverviewDto>> {
+    const data = await this.adminService.getV2Overview();
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('v2/devices/:id/revoke')
+  @HttpCode(HttpStatus.OK)
+  @UseGuards(SuperAdminApprovalGuard)
+  async revokeV2Device(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ApiResponse<{ revoked: boolean; id: string }>> {
+    const data = await this.adminService.revokeV2Device(
+      actor,
+      deviceId,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Delete('v2/shares/:shareId')
+  @UseGuards(SuperAdminApprovalGuard)
+  async deleteV2Share(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('shareId', new ParseUUIDPipe()) shareId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ApiResponse<{ deleted: boolean; id: string }>> {
+    const data = await this.adminService.deleteV2Share(
+      actor,
+      shareId,
       this.extractMeta(req),
     );
     return {

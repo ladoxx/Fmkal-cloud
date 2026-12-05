@@ -63,7 +63,16 @@
     "quickActions": "빠른 작업",
     "customizeDashboard": "대시보드 맞춤 설정",
     "storageAnalytics": "저장 공간 분석",
-    "modulesOverview": "모듈 개요"
+    "modulesOverview": "모듈 개요",
+    "v2Pool": {
+      "title": "v2 분산 스토리지 풀",
+      "subtitle": "연결된 기기의 실시간 용량 및 오프라인 작업 대기열 상태입니다.",
+      "onlineDevices": "온라인 기기",
+      "totalCapacity": "전체 용량",
+      "freeCapacity": "여유 공간",
+      "pendingOps": "대기 작업",
+      "openDevices": "내 기기"
+    }
   },
   "security": {
     "verifyIdentity": "본인 확인",
@@ -323,7 +332,8 @@
     "filesSection": "파일",
     "modulesSection": "모듈",
     "noResults": "검색어와 일치하는 결과가 없습니다.",
-    "minCharsHint": "검색하려면 최소 2자 이상 입력하세요."
+    "minCharsHint": "검색하려면 최소 2자 이상 입력하세요.",
+    "deviceFilesSection": "연결된 기기 파일 (v2)"
   },
   "activity": {
     "title": "활동 피드",
@@ -387,7 +397,12 @@
     "postComment": "댓글 작성",
     "noComments": "아직 댓글이 없습니다.",
     "demoSharingLocked": "격리된 데모 계정에서는 공개 링크 생성 및 공유 기능이 비활성화되어 있습니다.",
-    "privacyNote": "개인정보 보호 규칙: 공유 폴더는 항상 소유자의 공간에 유지됩니다. 전체 사용자 목록 검색은 제공되지 않으며, 연락처, 그룹 구성원 또는 정확한 @사용자이름 / 이메일 일치로만 공유할 수 있습니다."
+    "privacyNote": "개인정보 보호 규칙: 공유 폴더는 항상 소유자의 공간에 유지됩니다. 전체 사용자 목록 검색은 제공되지 않으며, 연락처, 그룹 구성원 또는 정확한 @사용자이름 / 이메일 일치로만 공유할 수 있습니다.",
+    "deviceSharesTab": "기기 공유 (v2)",
+    "noDeviceShares": "연결된 기기에서 생성된 활성 공유 링크가 아직 없습니다.",
+    "downloadsLabel": "다운로드",
+    "expiresLabel": "만료일",
+    "noExpiry": "만료 없음"
   },
   "admin": {
     "title": "관리자 패널",
@@ -458,7 +473,33 @@
     "approvalModalTitle": "슈퍼 관리자 승인 필요",
     "approvalModalSubtitle": "이 관리 변경 사항을 적용하려면 슈퍼 관리자 변경 승인 비밀번호를 입력하세요.",
     "approvalPinPlaceholder": "변경 승인 비밀번호 입력",
-    "approvalConfirm": "승인 및 적용"
+    "approvalConfirm": "승인 및 적용",
+    "centralStorageEnabledForUsers": "일반 사용자에게 중앙 서버 스토리지 사용 허용",
+    "tabDevicesV2": "v2 기기 및 공유",
+    "storageCardTitle": "외장 SSD 및 로컬 서버 스토리지 풀",
+    "storageCardDesc": "외장 SSD 또는 서버의 로컬 디렉터리를 스토리지 풀로 추가하고 기본 디스크 변경 및 마운트 상태를 관리합니다.",
+    "v2": {
+      "devicesTitle": "전체 사용자 기기 (v2 Storage Agent)",
+      "noDevices": "등록된 v2 스토리지 기기가 아직 없습니다.",
+      "owner": "소유자",
+      "device": "기기",
+      "platform": "플랫폼",
+      "mode": "모드",
+      "capacity": "용량",
+      "roots": "폴더",
+      "status": "상태",
+      "revokeDevice": "접근 철회",
+      "sharesTitle": "활성 기기 공유 (v2)",
+      "noShares": "활성 기기 파일 공유가 없습니다.",
+      "downloads": "다운로드",
+      "expiresAt": "만료일",
+      "revokeShare": "공유 삭제",
+      "syncGroupsTitle": "동기화 그룹 (v2)",
+      "noSyncGroups": "설정된 동기화 그룹이 없습니다.",
+      "conflictPolicy": "충돌 정책",
+      "members": "멤버",
+      "lastSynced": "마지막 동기화"
+    }
   },
   "photos": {
     "title": "사진",
@@ -852,7 +893,15 @@
     "smtpTestEmailPlaceholder": "테스트 이메일을 받을 주소",
     "sendTestEmail": "테스트 이메일 보내기",
     "sendingTestEmail": "전송 중...",
-    "testEmailSent": "테스트 이메일이 성공적으로 전송되었습니다."
+    "testEmailSent": "테스트 이메일이 성공적으로 전송되었습니다.",
+    "v2Gateway": {
+      "title": "v2 분산 스토리지 게이트웨이",
+      "gatewayOnline": "/agent-ws 게이트웨이 온라인",
+      "connectedAgents": "연결된 Go 에이전트",
+      "pendingOps": "대기 중인 오프라인 작업",
+      "activeSyncGroups": "활성 동기화 그룹",
+      "activeDeviceShares": "활성 기기 공유"
+    }
   },
   "publicShare": {
     "title": "공개 공유",
@@ -996,7 +1045,8 @@
       "emptyEntriesTitle": "일치하는 파일 또는 폴더가 없습니다",
       "emptyEntriesDesc": "검색어나 기기 필터를 초기화하거나 위 업로드 바에서 분산 풀에 새 파일을 업로드해 보세요.",
       "demoUploadNotice": "데모 계정에서는 분산 기기 풀에 파일 업로드 및 삭제가 비활성화되어 있습니다.",
-      "itemCount": "{{count}}개 항목 표시 중"
+      "itemCount": "{{count}}개 항목 표시 중",
+      "dropHint": "선택한 기기/풀에 업로드하려면 파일을 여기에 끌어다 놓으세요"
     },
     "operations": {
       "title": "대기 중 및 최근 작업",
@@ -1141,7 +1191,15 @@
       "rootReadOnly": "이 폴더는 읽기 전용으로 설정되어 있습니다.",
       "deviceNotFound": "기기를 찾을 수 없습니다.",
       "invalidLocalPath": "유효하지 않은 로컬 폴더 경로입니다.",
-      "invalidQuotaBytes": "유효하지 않은 할당량 값입니다."
+      "invalidQuotaBytes": "유효하지 않은 할당량 값입니다.",
+      "centralStorageDisabled": "관리자가 일반 사용자의 중앙 서버 스토리지 사용을 비활성화했습니다. 내 기기(v2) 스토리지 풀을 사용해 주세요."
+    },
+    "mediaStrip": {
+      "title": "연결된 기기의 미디어 (v2)",
+      "collapse": "접기",
+      "expand": "펼치기",
+      "downloadAction": "다운로드",
+      "offlineNotice": "기기 오프라인"
     }
   }
 }

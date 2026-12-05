@@ -1,5 +1,5 @@
 APP_NAME := fmkal-agent
-VERSION  := 2.0.1.0
+VERSION  := 2.0.1.2
 PKG      := ./cmd/fmkal-agent
 DIST_DIR := dist
 LDFLAGS  := -s -w

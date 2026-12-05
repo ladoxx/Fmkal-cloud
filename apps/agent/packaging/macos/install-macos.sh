@@ -2,7 +2,8 @@
 # FMKAL Cloud v2 — macOS (Apple Silicon arm64 / Intel amd64) Storage Agent Installer
 # Usage:
 #   ./install-macos.sh
-#   FMKAL_AGENT_VERSION=v2.0.1.0 ./install-macos.sh
+#   FMKAL_AGENT_VERSION=v2.0.1.2 ./install-macos.sh
+#   FMKAL_SKIP_VERIFY=1 ./install-macos.sh
 #   curl -fsSL https://github.com/ladoxx/Fmkal-cloud/releases/latest/download/install-macos.sh | bash
 
 set -euo pipefail
@@ -15,6 +16,9 @@ LAUNCH_AGENTS_DIR="$HOME/Library/LaunchAgents"
 PLIST_PATH="${LAUNCH_AGENTS_DIR}/com.fmkal.agent.plist"
 LOG_PATH="$HOME/Library/Logs/fmkal-agent.log"
 LABEL="com.fmkal.agent"
+TMP_DIR=""
+
+trap 'if [ -n "${TMP_DIR:-}" ]; then rm -rf "${TMP_DIR}"; fi' EXIT
 
 log()  { printf '[fmkal-agent] %s\n' "$*"; }
 warn() { printf '[fmkal-agent] WARNING: %s\n' "$*" >&2; }
@@ -58,9 +62,7 @@ find_agent_source_dir() {
 
 install_binary() {
   local arch="$1"
-  local tmp_dir
-  tmp_dir="$(mktemp -d)"
-  trap 'rm -rf "${tmp_dir}"' RETURN
+  TMP_DIR="$(mktemp -d)"
 
   mkdir -p "${INSTALL_DIR}"
 
@@ -69,7 +71,7 @@ install_binary() {
     log "Go toolchain detected and local source found at ${src_dir}; building pure-Go binary (darwin/${arch})..."
     (
       cd "${src_dir}"
-      CGO_ENABLED=0 GOOS=darwin GOARCH="${arch}" go build -trimpath -ldflags="-s -w" -o "${tmp_dir}/fmkal-agent" ./cmd/fmkal-agent
+      CGO_ENABLED=0 GOOS=darwin GOARCH="${arch}" go build -trimpath -ldflags="-s -w" -o "${TMP_DIR}/fmkal-agent" ./cmd/fmkal-agent
     )
   else
     local asset="fmkal-agent-darwin-${arch}"
@@ -81,27 +83,45 @@ install_binary() {
     fi
 
     log "Downloading ${asset} from ${base_url}..."
-    curl -fsSL --retry 3 --retry-delay 2 -o "${tmp_dir}/fmkal-agent" "${base_url}/${asset}"
+    curl -fsSL --retry 3 --retry-delay 2 -o "${TMP_DIR}/fmkal-agent" "${base_url}/${asset}"
 
-    if command -v shasum >/dev/null 2>&1; then
-      if curl -fsSL -o "${tmp_dir}/SHA256SUMS.txt" "${base_url}/SHA256SUMS.txt" 2>/dev/null; then
-        local expected
-        expected="$(awk -v file="${asset}" '$2 == file || $2 == ("*" file) { print $1; exit }' "${tmp_dir}/SHA256SUMS.txt")"
-        if [ -n "${expected}" ]; then
-          local actual
-          actual="$(shasum -a 256 "${tmp_dir}/fmkal-agent" | awk '{print $1}')"
-          if [ "${actual}" != "${expected}" ]; then
-            die "SHA256 checksum mismatch for ${asset} (expected ${expected}, got ${actual})"
-          fi
-          log "SHA256 checksum verified."
-        fi
+    if [ "${FMKAL_SKIP_VERIFY:-0}" = "1" ]; then
+      warn "FMKAL_SKIP_VERIFY=1 set; skipping SHA256 checksum verification."
+    else
+      local hash_cmd=""
+      if command -v shasum >/dev/null 2>&1; then
+        hash_cmd="shasum"
+      elif command -v sha256sum >/dev/null 2>&1; then
+        hash_cmd="sha256sum"
       else
-        warn "Could not fetch SHA256SUMS.txt; skipping checksum verification."
+        die "Neither 'shasum' nor 'sha256sum' is available to verify ${asset}. Install shasum/coreutils or set FMKAL_SKIP_VERIFY=1 to bypass."
       fi
+
+      if ! curl -fsSL --retry 3 --retry-delay 2 -o "${TMP_DIR}/SHA256SUMS.txt" "${base_url}/SHA256SUMS.txt"; then
+        die "Failed to download ${base_url}/SHA256SUMS.txt for SHA256 verification. Set FMKAL_SKIP_VERIFY=1 to bypass (not recommended)."
+      fi
+
+      local expected
+      expected="$(awk -v file="${asset}" '$2 == file || $2 == ("*" file) { print tolower($1); exit }' "${TMP_DIR}/SHA256SUMS.txt")"
+      if [ -z "${expected}" ]; then
+        die "SHA256SUMS.txt does not contain an entry for ${asset}. Set FMKAL_SKIP_VERIFY=1 to bypass (not recommended)."
+      fi
+
+      local actual
+      if [ "${hash_cmd}" = "shasum" ]; then
+        actual="$(shasum -a 256 "${TMP_DIR}/fmkal-agent" | awk '{print tolower($1)}')"
+      else
+        actual="$(sha256sum "${TMP_DIR}/fmkal-agent" | awk '{print tolower($1)}')"
+      fi
+
+      if [ "${actual}" != "${expected}" ]; then
+        die "SHA256 checksum mismatch for ${asset} (expected ${expected}, got ${actual})"
+      fi
+      log "SHA256 checksum verified."
     fi
   fi
 
-  install -m 0755 "${tmp_dir}/fmkal-agent" "${BIN_PATH}"
+  install -m 0755 "${TMP_DIR}/fmkal-agent" "${BIN_PATH}"
   log "Installed binary to ${BIN_PATH}"
 }
 

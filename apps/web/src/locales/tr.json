@@ -63,7 +63,16 @@
     "quickActions": "Hızlı İşlemler",
     "customizeDashboard": "Paneli Özelleştir",
     "storageAnalytics": "Depolama Analizi",
-    "modulesOverview": "Modül Özeti"
+    "modulesOverview": "Modül Özeti",
+    "v2Pool": {
+      "title": "v2 Dağıtık Depolama Havuzu",
+      "subtitle": "Bağlı cihazlarınızın canlı kapasitesi ve çevrimdışı kuyruk durumu.",
+      "onlineDevices": "Çevrimiçi Cihazlar",
+      "totalCapacity": "Toplam Kapasite",
+      "freeCapacity": "Kullanılabilir Alan",
+      "pendingOps": "Bekleyen İşlem",
+      "openDevices": "Cihazlarım"
+    }
   },
   "security": {
     "verifyIdentity": "Kimliğinizi Doğrulayın",
@@ -323,7 +332,8 @@
     "filesSection": "Dosyalar",
     "modulesSection": "Modüller",
     "noResults": "Aramanızla eşleşen sonuç bulunamadı.",
-    "minCharsHint": "Aramak için en az 2 karakter girin."
+    "minCharsHint": "Aramak için en az 2 karakter girin.",
+    "deviceFilesSection": "Bağlı Cihaz Dosyaları (v2)"
   },
   "activity": {
     "title": "Aktivite Akışı",
@@ -387,7 +397,12 @@
     "postComment": "Yorum Gönder",
     "noComments": "Henüz yorum yapılmamış.",
     "demoSharingLocked": "Genel bağlantı oluşturma ve paylaşım işlemleri izole Demo hesabında kapalıdır.",
-    "privacyNote": "Gizlilik kuralı: Paylaşılan klasörler daima sahibinin alanında kalır. Sistem genelinde kullanıcı araması yapılmaz; yalnızca Kişilerim, Grup üyeleri veya birebir tam @kullaniciadi / e-posta eşleşmesi kullanılır."
+    "privacyNote": "Gizlilik kuralı: Paylaşılan klasörler daima sahibinin alanında kalır. Sistem genelinde kullanıcı araması yapılmaz; yalnızca Kişilerim, Grup üyeleri veya birebir tam @kullaniciadi / e-posta eşleşmesi kullanılır.",
+    "deviceSharesTab": "Cihaz Paylaşımları (v2)",
+    "noDeviceShares": "Henüz bağlı cihazlarınızdan oluşturulmuş aktif bir paylaşım bağlantısı bulunmuyor.",
+    "downloadsLabel": "İndirme",
+    "expiresLabel": "Son Geçerlilik",
+    "noExpiry": "Süresiz"
   },
   "admin": {
     "title": "Yönetim Paneli",
@@ -458,7 +473,33 @@
     "approvalModalTitle": "Süper Admin Onayı Gerekli",
     "approvalModalSubtitle": "Bu yönetim değişikliğini uygulamak için Süper Admin Değişiklik Onay Şifresini girin.",
     "approvalPinPlaceholder": "Değişiklik Onay Şifresini girin",
-    "approvalConfirm": "Onayla ve Uygula"
+    "approvalConfirm": "Onayla ve Uygula",
+    "centralStorageEnabledForUsers": "Normal kullanıcılar için merkezi sunucu depolamasına izin ver",
+    "tabDevicesV2": "v2 Cihazlar & Paylaşımlar",
+    "storageCardTitle": "Harici SSD ve Yerel Sunucu Depolama Havuzları",
+    "storageCardDesc": "Harici SSD veya sunucu üzerindeki yerel klasörleri depolama havuzu olarak ekleyin, varsayılan diski değiştirin ve bağlanma durumunu yönetin.",
+    "v2": {
+      "devicesTitle": "Tüm Kullanıcı Cihazları (v2 Storage Agent)",
+      "noDevices": "Henüz kayıtlı bir v2 depolama cihazı bulunmuyor.",
+      "owner": "Sahip",
+      "device": "Cihaz",
+      "platform": "Platform",
+      "mode": "Mod",
+      "capacity": "Kapasite",
+      "roots": "Klasörler",
+      "status": "Durum",
+      "revokeDevice": "Erişimi İptal Et",
+      "sharesTitle": "Aktif Cihaz Paylaşımları (v2)",
+      "noShares": "Aktif cihaz dosya paylaşımı bulunmuyor.",
+      "downloads": "İndirme",
+      "expiresAt": "Bitiş",
+      "revokeShare": "Paylaşımı Kaldır",
+      "syncGroupsTitle": "Senkronizasyon Grupları (v2)",
+      "noSyncGroups": "Henüz oluşturulmuş bir senkronizasyon grubu bulunmuyor.",
+      "conflictPolicy": "Çakışma Politikası",
+      "members": "Üyeler",
+      "lastSynced": "Son Senkronizasyon"
+    }
   },
   "photos": {
     "title": "Fotoğraflar",
@@ -852,7 +893,15 @@
     "smtpTestEmailPlaceholder": "Test e-postasının gönderileceği adres",
     "sendTestEmail": "Test E-postası Gönder",
     "sendingTestEmail": "Gönderiliyor...",
-    "testEmailSent": "Test e-postası başarıyla gönderildi."
+    "testEmailSent": "Test e-postası başarıyla gönderildi.",
+    "v2Gateway": {
+      "title": "v2 Dağıtık Depolama Ağ Geçidi",
+      "gatewayOnline": "/agent-ws Ağ Geçidi Çevrimiçi",
+      "connectedAgents": "Bağlı Go Aracıları (Agent)",
+      "pendingOps": "Bekleyen Çevrimdışı İşlemler",
+      "activeSyncGroups": "Aktif Senkronizasyon Grupları",
+      "activeDeviceShares": "Aktif Cihaz Paylaşımları"
+    }
   },
   "publicShare": {
     "title": "Genel Paylaşım",
@@ -996,7 +1045,8 @@
       "emptyEntriesTitle": "Eşleşen dosya veya klasör bulunamadı",
       "emptyEntriesDesc": "Arama veya cihaz filtrelerini temizleyebilir ya da yukarıdaki yükleme çubuğundan havuza yeni dosya yükleyebilirsiniz.",
       "demoUploadNotice": "Demo hesaplarda dağıtık cihaz havuzuna dosya yükleme ve silme işlemleri devre dışıdır.",
-      "itemCount": "{{count}} öğe listeleniyor"
+      "itemCount": "{{count}} öğe listeleniyor",
+      "dropHint": "Dosyaları seçili cihaza/havuza yüklemek için buraya sürükleyip bırakın"
     },
     "operations": {
       "title": "Bekleyen & Son İşlemler",
@@ -1141,7 +1191,15 @@
       "rootReadOnly": "Bu klasör salt okunur olarak yapılandırılmış.",
       "deviceNotFound": "Cihaz bulunamadı.",
       "invalidLocalPath": "Geçersiz yerel klasör yolu.",
-      "invalidQuotaBytes": "Geçersiz kota değeri."
+      "invalidQuotaBytes": "Geçersiz kota değeri.",
+      "centralStorageDisabled": "Merkezi sunucu depolaması yönetici tarafından normal kullanıcılar için devre dışı bırakıldı. Lütfen Cihazlarım (v2) depolama havuzunu kullanın."
+    },
+    "mediaStrip": {
+      "title": "Bağlı Cihazlardaki Medyalar (v2)",
+      "collapse": "Daralt",
+      "expand": "Genişlet",
+      "downloadAction": "İndir",
+      "offlineNotice": "Cihaz çevrimdışı"
     }
   }
 }

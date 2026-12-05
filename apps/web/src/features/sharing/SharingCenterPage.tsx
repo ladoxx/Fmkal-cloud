@@ -10,6 +10,7 @@ import {
   File as FileIcon,
   Folder,
   Globe,
+  Laptop,
   Link2,
   Loader2,
   Lock,
@@ -28,6 +29,7 @@ import {
 import { AclPermission, UserRole } from '@fmkal/shared';
 import type {
   ContactItemDto,
+  DevicePublicShareDto,
   FileCommentDto,
   FileItemDto,
   FolderItemDto,
@@ -43,6 +45,7 @@ import {
 import { isApiError } from '../../lib/apiClient';
 import { useAuth } from '../../stores/authStore';
 import { listDirectory } from '../files/filesApi';
+import { deleteDeviceShare, listDeviceShares } from '../devices/devicesApi';
 import {
   addContact,
   createComment,
@@ -61,7 +64,12 @@ import {
   updateShareAcl,
 } from './sharingApi';
 
-type SharingTab = 'my-shares' | 'shared-with-me' | 'public-links' | 'contacts';
+type SharingTab =
+  | 'my-shares'
+  | 'shared-with-me'
+  | 'public-links'
+  | 'device-shares'
+  | 'contacts';
 
 const ALL_PERMISSIONS: readonly AclPermission[] = [
   AclPermission.READ,
@@ -114,6 +122,9 @@ export function SharingCenterPage() {
     [],
   );
   const [publicLinks, setPublicLinks] = useState<readonly PublicLinkDto[]>([]);
+  const [deviceShares, setDeviceShares] = useState<
+    readonly DevicePublicShareDto[]
+  >([]);
   const [contacts, setContacts] = useState<readonly ContactItemDto[]>([]);
   const [ownFolders, setOwnFolders] = useState<readonly FolderItemDto[]>([]);
   const [ownFiles, setOwnFiles] = useState<readonly FileItemDto[]>([]);
@@ -204,12 +215,14 @@ export function SharingCenterPage() {
         mySharesData,
         sharedWithMeData,
         publicLinksData,
+        deviceSharesData,
         contactsData,
         rootListing,
       ] = await Promise.all([
         listMyShares(),
         listSharedWithMe(),
         listPublicLinks(),
+        listDeviceShares(),
         listContacts(),
         listDirectory({}),
       ]);
@@ -217,6 +230,7 @@ export function SharingCenterPage() {
       setMyShares(mySharesData);
       setSharedWithMe(sharedWithMeData);
       setPublicLinks(publicLinksData);
+      setDeviceShares(deviceSharesData);
       setContacts(contactsData);
       setOwnFolders(rootListing.folders);
       setOwnFiles(rootListing.files);
@@ -422,6 +436,35 @@ export function SharingCenterPage() {
     setBannerError(null);
     try {
       await revokePublicLink(linkId);
+      await loadAll();
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCopyDeviceShareLink = async (
+    share: DevicePublicShareDto,
+  ): Promise<void> => {
+    const url = `${window.location.origin}/?deviceShare=${share.token}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      const copyKey = `device:${share.id}`;
+      setCopiedLinkId(copyKey);
+      window.setTimeout(() => {
+        setCopiedLinkId((prev) => (prev === copyKey ? null : prev));
+      }, 2200);
+    } catch {
+      // Clipboard API may be blocked in non-HTTPS contexts
+    }
+  };
+
+  const handleRevokeDeviceShare = async (shareId: string): Promise<void> => {
+    setBusyId(`device:${shareId}`);
+    setBannerError(null);
+    try {
+      await deleteDeviceShare(shareId);
       await loadAll();
     } catch (error: unknown) {
       setBannerError(resolveError(error));
@@ -687,6 +730,22 @@ export function SharingCenterPage() {
             <Globe size={14} aria-hidden="true" />
             <span>{t('sharing.publicLinksTab')}</span>
             <span className="opacity-70">({publicLinks.length})</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'device-shares'}
+            onClick={() => setActiveTab('device-shares')}
+            className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+              activeTab === 'device-shares'
+                ? 'bg-[var(--fmkal-surface-pill-active)] text-[var(--fmkal-text-on-pill)]'
+                : 'text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)] hover:bg-[var(--fmkal-surface-pill-hover)]'
+            }`}
+          >
+            <Laptop size={14} aria-hidden="true" />
+            <span>{t('sharing.deviceSharesTab')}</span>
+            <span className="opacity-70">({deviceShares.length})</span>
           </button>
 
           <button
@@ -1039,8 +1098,108 @@ export function SharingCenterPage() {
             </ul>
           )}
         </AmbientGlowCard>
+      ) : activeTab === 'device-shares' ? (
+        /* TAB 4: DEVICE SHARES (v2) */
+        <AmbientGlowCard glow="cyan" glowIntensity="subtle" padding="md">
+          {deviceShares.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 py-10 text-center">
+              <Laptop
+                size={28}
+                className="text-[var(--fmkal-text-muted)]"
+                aria-hidden="true"
+              />
+              <p className="text-sm text-[var(--fmkal-text-secondary)]">
+                {t('sharing.noDeviceShares')}
+              </p>
+            </div>
+          ) : (
+            <ul className="divide-y divide-[var(--fmkal-surface-divider)]">
+              {deviceShares.map((share) => {
+                const copyKey = `device:${share.id}`;
+                const isBusy = busyId === copyKey;
+                const isCopied = copiedLinkId === copyKey;
+                const shareUrl = `${window.location.origin}/?deviceShare=${share.token}`;
+
+                return (
+                  <li
+                    key={share.id}
+                    className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      <div className="w-9 h-9 rounded-xl flex items-center justify-center bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-subtle)] shrink-0">
+                        <Laptop
+                          size={17}
+                          className="text-[var(--fmkal-glow-cyan)]"
+                          aria-hidden="true"
+                        />
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm font-medium text-[var(--fmkal-text-primary)] truncate">
+                            {share.fileName}
+                          </p>
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--fmkal-accent-electric-soft)] text-[var(--fmkal-accent-electric)]">
+                            {share.deviceName} / {share.rootLabel}
+                          </span>
+                          {share.hasPassword && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-[var(--fmkal-accent-warning-soft)] text-[var(--fmkal-accent-warning)]">
+                              <Lock size={10} aria-hidden="true" />
+                              {t('sharing.passwordProtected')}
+                            </span>
+                          )}
+                        </div>
+
+                        <p className="mt-1 font-mono text-[11px] text-[var(--fmkal-text-muted)] truncate">
+                          {shareUrl}
+                        </p>
+
+                        <p className="mt-1 text-xs text-[var(--fmkal-text-secondary)]">
+                          {t('sharing.downloadsLabel')}: {share.downloadCount}
+                          {share.maxDownloads !== null
+                            ? ` / ${share.maxDownloads}`
+                            : ''}
+                          {' · '}
+                          {t('sharing.expiresLabel')}:{' '}
+                          {share.expiresAt
+                            ? formatDateTime(share.expiresAt)
+                            : t('sharing.noExpiry')}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <GlassButton
+                        variant={isCopied ? 'emerald' : 'glass'}
+                        size="sm"
+                        onClick={() => void handleCopyDeviceShareLink(share)}
+                        leftIcon={
+                          isCopied ? <Check size={13} /> : <Copy size={13} />
+                        }
+                      >
+                        {isCopied
+                          ? t('sharing.linkCopied')
+                          : t('sharing.copyLink')}
+                      </GlassButton>
+
+                      <GlassButton
+                        variant="danger"
+                        size="sm"
+                        loading={isBusy}
+                        onClick={() => void handleRevokeDeviceShare(share.id)}
+                        leftIcon={<Trash2 size={13} />}
+                      >
+                        {t('common.revoke')}
+                      </GlassButton>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </AmbientGlowCard>
       ) : (
-        /* TAB 4: CONTACTS */
+        /* TAB 5: CONTACTS */
         <div className="flex flex-col gap-4">
           {/* Privacy Note */}
           <div className="flex items-start gap-3 px-4 py-3 rounded-2xl border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-glass)] text-xs text-[var(--fmkal-text-secondary)]">

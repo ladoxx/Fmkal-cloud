@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { GpuMetricsDto, SystemMetricsDto } from '@fmkal/shared';
+import {
+  DeviceOpStatus,
+  DeviceStatus,
+  type GpuMetricsDto,
+  type SystemMetricsDto,
+} from '@fmkal/shared';
 import { execFile } from 'child_process';
 import Redis from 'ioredis';
 import * as net from 'net';
@@ -33,15 +38,41 @@ export class SystemMonitorService {
       Math.round((rawLoad[2] ?? 0) * 100) / 100,
     ];
 
-    const [gpu, dbOk, redisOk, clamavOk, onlyofficeOk, storagePools] =
-      await Promise.all([
-        this.probeGpu(),
-        this.prisma.isHealthy(),
-        this.probeRedis(),
-        this.probeClamAv(),
-        this.probeOnlyOffice(),
-        this.storageEngine.listPoolsWithStats(),
-      ]);
+    const [
+      gpu,
+      dbOk,
+      redisOk,
+      clamavOk,
+      onlyofficeOk,
+      storagePools,
+      connectedAgents,
+      totalDevices,
+      pendingOps,
+      activeSyncGroups,
+      activeDeviceShares,
+    ] = await Promise.all([
+      this.probeGpu(),
+      this.prisma.isHealthy(),
+      this.probeRedis(),
+      this.probeClamAv(),
+      this.probeOnlyOffice(),
+      this.storageEngine.listPoolsWithStats(),
+      this.prisma.storageDevice.count({
+        where: { status: DeviceStatus.ONLINE, revokedAt: null },
+      }),
+      this.prisma.storageDevice.count({
+        where: { status: { not: DeviceStatus.REVOKED }, revokedAt: null },
+      }),
+      this.prisma.pendingDeviceOperation.count({
+        where: { status: DeviceOpStatus.PENDING },
+      }),
+      this.prisma.syncGroup.count({
+        where: { isActive: true },
+      }),
+      this.prisma.devicePublicShare.count({
+        where: { isActive: true },
+      }),
+    ]);
 
     return {
       hostname: os.hostname(),
@@ -60,6 +91,13 @@ export class SystemMonitorService {
         onlyoffice: onlyofficeOk,
       },
       storagePools,
+      v2Gateway: {
+        connectedAgents,
+        totalDevices,
+        pendingOps,
+        activeSyncGroups,
+        activeDeviceShares,
+      },
       timestamp: new Date().toISOString(),
     };
   }

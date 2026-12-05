@@ -16,6 +16,8 @@ import {
   GripVertical,
   HardDrive,
   Image,
+  Laptop,
+  Layers,
   Lock,
   Maximize2,
   Music,
@@ -153,6 +155,7 @@ interface ModuleCardSpec {
   readonly id: string;
   readonly titleKey:
     | 'nav.files'
+    | 'nav.devices'
     | 'nav.photos'
     | 'nav.videoCenter'
     | 'nav.music'
@@ -169,6 +172,12 @@ const QUICK_MODULE_CARDS: readonly ModuleCardSpec[] = [
     titleKey: 'nav.files',
     glow: 'amber',
     icon: <FolderKanban size={20} />,
+  },
+  {
+    id: 'devices',
+    titleKey: 'nav.devices',
+    glow: 'cyan',
+    icon: <Laptop size={20} />,
   },
   {
     id: 'photos',
@@ -1108,8 +1117,88 @@ export function DashboardPage({ onNavigate, health }: DashboardPageProps) {
           cardHeightClass="h-44"
         />
       ) : (
-        /* 12-Column Responsive Glassy Widget Grid */
-        <section className="grid grid-cols-12 gap-4">
+        <>
+          {/* v2 Distributed Storage Pool Summary Card */}
+          {summary?.v2Pool && (
+            <AmbientGlowCard glow="cyan" glowIntensity="subtle" padding="md">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-10 h-10 rounded-xl flex items-center justify-center shrink-0 bg-[var(--fmkal-accent-electric-soft)] border border-[var(--fmkal-accent-electric)]/30 text-[var(--fmkal-accent-electric)]">
+                    <Layers size={20} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-sm sm:text-base font-semibold tracking-tight text-[var(--fmkal-text-primary)] truncate">
+                      {t('dashboard.v2Pool.title')}
+                    </h2>
+                    <p className="text-xs text-[var(--fmkal-text-secondary)]">
+                      {t('dashboard.v2Pool.subtitle')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)]">
+                    <span
+                      aria-hidden="true"
+                      className={`w-2 h-2 rounded-full ${
+                        summary.v2Pool.onlineDevices > 0
+                          ? 'bg-[var(--fmkal-accent-emerald)] shadow-[0_0_8px_var(--fmkal-accent-emerald)]'
+                          : 'bg-[var(--fmkal-text-muted)]'
+                      }`}
+                    />
+                    <div className="flex flex-col leading-tight">
+                      <span className="text-[10px] uppercase tracking-wider text-[var(--fmkal-text-muted)]">
+                        {t('dashboard.v2Pool.onlineDevices')}
+                      </span>
+                      <span className="text-xs font-semibold font-mono text-[var(--fmkal-text-primary)]">
+                        {summary.v2Pool.onlineDevices} /{' '}
+                        {summary.v2Pool.totalDevices}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col px-3 py-1.5 rounded-xl bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] leading-tight">
+                    <span className="text-[10px] uppercase tracking-wider text-[var(--fmkal-text-muted)]">
+                      {t('dashboard.v2Pool.totalCapacity')}
+                    </span>
+                    <span className="text-xs font-semibold font-mono text-[var(--fmkal-text-primary)]">
+                      {formatBytes(summary.v2Pool.totalBytes)}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col px-3 py-1.5 rounded-xl bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] leading-tight">
+                    <span className="text-[10px] uppercase tracking-wider text-[var(--fmkal-text-muted)]">
+                      {t('dashboard.v2Pool.freeCapacity')}
+                    </span>
+                    <span className="text-xs font-semibold font-mono text-[var(--fmkal-accent-emerald)]">
+                      {formatBytes(summary.v2Pool.freeBytes)}
+                    </span>
+                  </div>
+
+                  {summary.v2Pool.pendingOpsCount > 0 && (
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium border border-[var(--fmkal-accent-warning)]/35 bg-[var(--fmkal-accent-warning-soft)] text-[var(--fmkal-accent-warning)]">
+                      {t('dashboard.v2Pool.pendingOps')}:{' '}
+                      <strong className="font-mono">
+                        {summary.v2Pool.pendingOpsCount}
+                      </strong>
+                    </span>
+                  )}
+
+                  <GlassButton
+                    variant="primary"
+                    size="sm"
+                    onClick={() => onNavigate('devices')}
+                    leftIcon={<Laptop size={14} aria-hidden="true" />}
+                  >
+                    {t('dashboard.v2Pool.openDevices')}
+                  </GlassButton>
+                </div>
+              </div>
+            </AmbientGlowCard>
+          )}
+
+          {/* 12-Column Responsive Glassy Widget Grid */}
+          <section className="grid grid-cols-12 gap-4">
           {visibleWidgets.map((widget) => {
             const isDragging = draggedId === widget.id;
             const isDropTarget =
@@ -1209,7 +1298,8 @@ export function DashboardPage({ onNavigate, health }: DashboardPageProps) {
               </div>
             );
           })}
-        </section>
+          </section>
+        </>
       )}
     </div>
   );

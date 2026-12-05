@@ -210,6 +210,10 @@ export class UpdateSystemSettingsDto implements UpdateSystemSettingsRequest {
   @Min(10)
   @Max(1440)
   demoResetIntervalMin?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  centralStorageEnabledForUsers?: boolean;
 }
 
 export class UpdateMasterApprovalPinDto

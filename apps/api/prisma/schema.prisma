@@ -434,15 +434,16 @@ model FileComment {
 // ============================================================================
 
 model SystemConfig {
-  id                     String    @id @default("default")
-  initialized            Boolean   @default(false)
-  setupTokenHash         String?
-  superAdminApprovalHash String?
-  maintenanceMode        Boolean   @default(false)
-  siteName               String    @default("FMKAL Cloud")
-  demoResetIntervalMin   Int       @default(60)
-  demoLastResetAt        DateTime?
-  updatedAt              DateTime  @updatedAt
+  id                            String    @id @default("default")
+  initialized                   Boolean   @default(false)
+  setupTokenHash                String?
+  superAdminApprovalHash        String?
+  maintenanceMode               Boolean   @default(false)
+  siteName                      String    @default("FMKAL Cloud")
+  demoResetIntervalMin          Int       @default(60)
+  demoLastResetAt               DateTime?
+  centralStorageEnabledForUsers Boolean   @default(false)
+  updatedAt                     DateTime  @updatedAt
 
   @@map("system_config")
 }

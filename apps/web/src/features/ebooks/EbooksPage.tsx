@@ -24,6 +24,7 @@ import {
 import { useToast } from '../../components/ui/ToastProvider';
 import { isApiError } from '../../lib/apiClient';
 import { uploadFiles } from '../files/filesApi';
+import { DeviceMediaStrip } from '../devices/DeviceMediaStrip';
 import {
   fetchEbookBlobUrl,
   listEbooks,
@@ -363,6 +364,9 @@ export function EbooksPage() {
           )}
         </div>
       </section>
+
+      {/* Connected Devices Media Strip (v2) */}
+      <DeviceMediaStrip kind="ebooks" />
 
       {/* Main Mode Tabs: My Library vs Free Open Library */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--fmkal-surface-divider)] pb-3">

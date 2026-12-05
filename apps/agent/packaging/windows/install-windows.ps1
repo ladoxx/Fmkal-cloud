@@ -1,8 +1,9 @@
 ﻿# FMKAL Cloud v2 — Windows Storage Agent Installer (PowerShell 5.1+, No Admin Required)
 # Usage:
 #   .\install-windows.ps1
-#   .\install-windows.ps1 -Version v2.0.1.0
+#   .\install-windows.ps1 -Version v2.0.1.2
 #   .\install-windows.ps1 -SkipStartupTask
+#   .\install-windows.ps1 -SkipChecksum
 #   irm https://github.com/ladoxx/Fmkal-cloud/releases/latest/download/install-windows.ps1 | iex
 
 [CmdletBinding()]
@@ -10,7 +11,8 @@ param(
     [string]$Version = "latest",
     [string]$Repo = "ladoxx/Fmkal-cloud",
     [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "FMKALAgent"),
-    [switch]$SkipStartupTask
+    [switch]$SkipStartupTask,
+    [switch]$SkipChecksum
 )
 
 $ErrorActionPreference = "Stop"
@@ -104,10 +106,16 @@ function Install-AgentBinary {
             Write-Info "Downloading $asset from $downloadUrl..."
             Invoke-WebRequest -Uri $downloadUrl -OutFile $tmpExe -UseBasicParsing
 
-            # Best-effort SHA256 verification
-            $sumsPath = Join-Path $tmpDir "SHA256SUMS.txt"
-            try {
-                Invoke-WebRequest -Uri "$baseUrl/SHA256SUMS.txt" -OutFile $sumsPath -UseBasicParsing
+            if ($SkipChecksum) {
+                Write-Warn "Skipping SHA256 checksum verification (-SkipChecksum)."
+            } else {
+                $sumsPath = Join-Path $tmpDir "SHA256SUMS.txt"
+                try {
+                    Invoke-WebRequest -Uri "$baseUrl/SHA256SUMS.txt" -OutFile $sumsPath -UseBasicParsing
+                } catch {
+                    throw "Failed to download $baseUrl/SHA256SUMS.txt for SHA256 verification ($($_.Exception.Message)). Re-run with -SkipChecksum to bypass (not recommended)."
+                }
+
                 $expectedHash = $null
                 foreach ($line in (Get-Content $sumsPath)) {
                     if ($line -match '^([a-fA-F0-9]{64})\s+\*?(.+)$') {
@@ -117,18 +125,15 @@ function Install-AgentBinary {
                         }
                     }
                 }
-                if ($expectedHash) {
-                    $actualHash = (Get-FileHash -Path $tmpExe -Algorithm SHA256).Hash.ToLowerInvariant()
-                    if ($actualHash -ne $expectedHash) {
-                        throw "SHA256 checksum mismatch for $asset (expected $expectedHash, got $actualHash)"
-                    }
-                    Write-Info "SHA256 checksum verified."
+                if (-not $expectedHash) {
+                    throw "SHA256SUMS.txt does not contain an entry for $asset. Re-run with -SkipChecksum to bypass (not recommended)."
                 }
-            } catch {
-                if ($_.Exception.Message -like "SHA256 checksum mismatch*") {
-                    throw
+
+                $actualHash = (Get-FileHash -Path $tmpExe -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($actualHash -ne $expectedHash) {
+                    throw "SHA256 checksum mismatch for $asset (expected $expectedHash, got $actualHash)"
                 }
-                Write-Warn "Could not verify SHA256SUMS.txt ($($_.Exception.Message)); continuing."
+                Write-Info "SHA256 checksum verified."
             }
         }
 

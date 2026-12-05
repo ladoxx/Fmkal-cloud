@@ -236,13 +236,10 @@ export function ControlHubPage({
                   />
                   <div>
                     <h3 className="text-sm font-semibold text-[var(--fmkal-text-primary)]">
-                      {t('admin.storageTab')} — Harici SSD &amp; Yerel PC Klasörü
+                      {t('admin.storageCardTitle')}
                     </h3>
                     <p className="text-xs text-[var(--fmkal-text-secondary)] mt-1">
-                      Harici SSD veya sunucu üzerindeki yerel klasörleri (ör.{' '}
-                      <code>/home/mert/fmkal-cloud</code>) depolama havuzu olarak
-                      ekleyin, varsayılan diski değiştirin ve bağlanma durumunu
-                      yönetin.
+                      {t('admin.storageCardDesc')}
                     </p>
                   </div>
                 </div>

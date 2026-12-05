@@ -32,7 +32,7 @@ import (
 
 const (
 	// Version is the FMKAL Storage Agent semantic version.
-	Version = "2.0.1.0"
+	Version = "2.0.1.2"
 
 	heartbeatInterval     = 30 * time.Second
 	watchInterval         = 20 * time.Second

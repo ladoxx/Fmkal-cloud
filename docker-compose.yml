@@ -122,6 +122,9 @@ services:
       ONLYOFFICE_URL: ${ONLYOFFICE_URL:-http://onlyoffice:80}
       ONLYOFFICE_API_BASE_URL: ${ONLYOFFICE_API_BASE_URL:-http://api:4000}
       ONLYOFFICE_JWT_SECRET: ${ONLYOFFICE_JWT_SECRET:-${SERVICE_PASSWORD_64_ONLYOFFICE}}
+      FMKAL_STUN_URLS: ${FMKAL_STUN_URLS:-stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302}
+      FMKAL_TURN_URLS: ${FMKAL_TURN_URLS:-}
+      FMKAL_TURN_SECRET: ${FMKAL_TURN_SECRET:-}
     volumes:
       # Kalıcı Docker volume (Coolify tek tık kurulum uyumlu, 1001:1001 sahiplik otomatik)
       - fmkal_main_storage:/mnt/fmkal/main

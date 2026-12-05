@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent } from 'react';
+import type { ChangeEvent, DragEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
@@ -164,6 +164,8 @@ export function UnifiedDevicesFilesView({
   const [subPath, setSubPath] = useState<string>('');
   const [uploadProgress, setUploadProgress] =
     useState<UploadProgressState | null>(null);
+  const [isDragOver, setIsDragOver] = useState<boolean>(false);
+  const dragDepthRef = useRef<number>(0);
 
   // Row Actions
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -275,6 +277,71 @@ export function UnifiedDevicesFilesView({
     [unifiedData?.entries],
   );
 
+  const uploadFilesList = useCallback(
+    async (files: readonly File[]): Promise<void> => {
+      if (files.length === 0 || isDemo || writableTargets.length === 0) {
+        return;
+      }
+
+      const selection = decodeTargetSelection(selectedTarget);
+      const trimmedPath = subPath.trim();
+
+      setErrorBanner(null);
+      let uploadedAny = false;
+      let lastError: string | null = null;
+
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        setUploadProgress({
+          currentIndex: i + 1,
+          total: files.length,
+          currentFileName: file.name,
+        });
+
+        try {
+          const result = await uploadToUnifiedPool(file, {
+            policy: selection.policy,
+            deviceId: selection.deviceId,
+            rootId: selection.rootId,
+            path: trimmedPath || undefined,
+          });
+          uploadedAny = true;
+          showToast(
+            'success',
+            t('devices.unified.uploadPlacedToast', {
+              fileName: result.entry.name,
+              deviceName: result.selectedDeviceName,
+              rootLabel: result.selectedRootLabel,
+            }),
+          );
+        } catch (error: unknown) {
+          lastError = resolveError(error);
+        }
+      }
+
+      setUploadProgress(null);
+
+      if (lastError) {
+        setErrorBanner(lastError);
+        showToast('error', lastError);
+      }
+
+      if (uploadedAny) {
+        await loadData(true);
+      }
+    },
+    [
+      isDemo,
+      loadData,
+      resolveError,
+      selectedTarget,
+      showToast,
+      subPath,
+      t,
+      writableTargets.length,
+    ],
+  );
+
   const handleUploadFilesChange = async (
     event: ChangeEvent<HTMLInputElement>,
   ): Promise<void> => {
@@ -285,52 +352,47 @@ export function UnifiedDevicesFilesView({
 
     const files = Array.from(fileList);
     event.target.value = '';
+    await uploadFilesList(files);
+  };
 
-    const selection = decodeTargetSelection(selectedTarget);
-    const trimmedPath = subPath.trim();
-
-    setErrorBanner(null);
-    let uploadedAny = false;
-    let lastError: string | null = null;
-
-    for (let i = 0; i < files.length; i += 1) {
-      const file = files[i];
-      setUploadProgress({
-        currentIndex: i + 1,
-        total: files.length,
-        currentFileName: file.name,
-      });
-
-      try {
-        const result = await uploadToUnifiedPool(file, {
-          policy: selection.policy,
-          deviceId: selection.deviceId,
-          rootId: selection.rootId,
-          path: trimmedPath || undefined,
-        });
-        uploadedAny = true;
-        showToast(
-          'success',
-          t('devices.unified.uploadPlacedToast', {
-            fileName: result.entry.name,
-            deviceName: result.selectedDeviceName,
-            rootLabel: result.selectedRootLabel,
-          }),
-        );
-      } catch (error: unknown) {
-        lastError = resolveError(error);
-      }
+  const handleDragEnter = (event: DragEvent<HTMLDivElement>): void => {
+    if (!canUpload || !event.dataTransfer.types.includes('Files')) {
+      return;
     }
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragOver(true);
+  };
 
-    setUploadProgress(null);
-
-    if (lastError) {
-      setErrorBanner(lastError);
-      showToast('error', lastError);
+  const handleDragOver = (event: DragEvent<HTMLDivElement>): void => {
+    if (!canUpload || !event.dataTransfer.types.includes('Files')) {
+      return;
     }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+  };
 
-    if (uploadedAny) {
-      await loadData(true);
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>): void => {
+    if (!event.dataTransfer.types.includes('Files')) {
+      return;
+    }
+    event.preventDefault();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragOver(false);
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>): void => {
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
+    if (!canUpload) {
+      return;
+    }
+    const droppedFiles = Array.from(event.dataTransfer.files);
+    if (droppedFiles.length > 0) {
+      void uploadFilesList(droppedFiles);
     }
   };
 
@@ -448,7 +510,23 @@ export function UnifiedDevicesFilesView({
   const canUpload = !isDemo && writableTargets.length > 0 && !uploadProgress;
 
   return (
-    <div className="flex flex-col gap-4">
+    <div
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+      className={`flex flex-col gap-4 rounded-3xl transition-all ${
+        isDragOver
+          ? 'ring-2 ring-[var(--fmkal-accent-electric)] bg-[var(--fmkal-accent-electric-soft)]/15 p-2 -m-2'
+          : ''
+      }`}
+    >
+      {isDragOver && (
+        <div className="flex items-center justify-center gap-2 rounded-2xl px-4 py-3 border border-dashed border-[var(--fmkal-accent-electric)] bg-[var(--fmkal-accent-electric-soft)] text-xs font-semibold text-[var(--fmkal-accent-electric)]">
+          <Upload size={16} aria-hidden="true" />
+          <span>{t('devices.unified.dropHint')}</span>
+        </div>
+      )}
       {/* Distributed Pool Summary Bar */}
       <AmbientGlowCard glow="cyan" glowIntensity="subtle" padding="md">
         <div className="flex flex-wrap items-center justify-between gap-4">

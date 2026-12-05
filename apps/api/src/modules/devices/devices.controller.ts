@@ -35,6 +35,7 @@ import type {
   P2PIceConfigResponse,
   PendingDeviceOperationDto,
   PublicDeviceShareInfoDto,
+  ResolveUnifiedTargetResponse,
   StorageDeviceDto,
   SyncGroupDto,
   SyncRunResultDto,
@@ -63,6 +64,7 @@ import {
   P2PIceCandidateDto,
   P2POfferDto,
   PublicDeviceShareDownloadDto,
+  ResolveUnifiedTargetDto,
   UpdateDeviceDto,
   UpdateDeviceRootDto,
 } from './dto/devices.dto';
@@ -176,6 +178,21 @@ export class DevicesController {
       rootId: body?.rootId ?? queryRootId,
       path: body?.path ?? queryPath,
     });
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('unified/resolve-target')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async resolveUnifiedTarget(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: ResolveUnifiedTargetDto,
+  ): Promise<ApiResponse<ResolveUnifiedTargetResponse>> {
+    const data = await this.devicesService.resolveUnifiedTarget(user, dto);
     return {
       success: true,
       data,

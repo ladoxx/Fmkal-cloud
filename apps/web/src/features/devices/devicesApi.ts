@@ -1,3 +1,4 @@
+import { DeviceStatus, DeviceStorageMode } from '@fmkal/shared';
 import type {
   AddDeviceRootRequest,
   AddSyncMemberRequest,
@@ -19,6 +20,8 @@ import type {
   PendingDeviceOperationDto,
   PlacementPolicy,
   PublicDeviceShareInfoDto,
+  ResolveUnifiedTargetRequest,
+  ResolveUnifiedTargetResponse,
   StorageDeviceDto,
   SyncGroupDto,
   SyncRunResultDto,
@@ -492,10 +495,69 @@ export interface UploadToUnifiedPoolOptions {
   readonly path?: string;
 }
 
+export function resolveUnifiedUploadTarget(
+  body: ResolveUnifiedTargetRequest,
+): Promise<ResolveUnifiedTargetResponse> {
+  return apiRequest<ResolveUnifiedTargetResponse>(
+    '/devices/unified/resolve-target',
+    {
+      method: 'POST',
+      body,
+    },
+  );
+}
+
 export async function uploadToUnifiedPool(
   file: File,
   options: UploadToUnifiedPoolOptions,
 ): Promise<UnifiedUploadResponse> {
+  if (file.size <= E2E_MAX_UPLOAD_BYTES && (await isBrowserE2ESupported())) {
+    try {
+      const target = await resolveUnifiedUploadTarget({
+        policy: options.policy,
+        deviceId: options.deviceId,
+        rootId: options.rootId,
+        fileSizeBytes: file.size,
+      });
+      const uploaded = await e2eUploadFile(
+        target.deviceId,
+        target.rootId,
+        options.path?.trim() ?? '',
+        file,
+      );
+      return {
+        entry: {
+          entryId: uploaded.id,
+          deviceId: target.deviceId,
+          deviceName: target.deviceName,
+          deviceStatus: DeviceStatus.ONLINE,
+          storageMode: DeviceStorageMode.DISTRIBUTED,
+          rootId: target.rootId,
+          rootLabel: target.rootLabel,
+          isReadOnly: false,
+          relativePath: uploaded.relativePath,
+          name: uploaded.name,
+          isDir: uploaded.isDir,
+          sizeBytes: uploaded.sizeBytes,
+          mtimeMs: uploaded.mtimeMs,
+          sha256: uploaded.sha256,
+        },
+        policy: target.policy,
+        selectedDeviceId: target.deviceId,
+        selectedDeviceName: target.deviceName,
+        selectedRootId: target.rootId,
+        selectedRootLabel: target.rootLabel,
+      };
+    } catch (error) {
+      const shouldFallback =
+        (isApiError(error) && error.status === 413) ||
+        isWebCryptoUnsupportedError(error);
+      if (!shouldFallback) {
+        throw error;
+      }
+    }
+  }
+
   const url = `${API_BASE_PREFIX}/devices/unified/upload`;
 
   const doFetch = async (token: string | null): Promise<Response> => {
