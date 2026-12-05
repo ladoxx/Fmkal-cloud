@@ -13,6 +13,7 @@ import DOMPurify from 'dompurify';
 export type EpubReaderTheme = 'dark' | 'sepia' | 'light';
 
 export interface EpubReaderViewProps {
+  readonly blob?: Blob | null;
   readonly blobUrl: string;
   readonly initialPage: number;
   readonly theme: EpubReaderTheme;
@@ -145,6 +146,7 @@ function sanitizeChapterHtml(
 }
 
 export function EpubReaderView({
+  blob,
   blobUrl,
   initialPage,
   theme,
@@ -161,7 +163,7 @@ export function EpubReaderView({
   );
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [fontSizePx, setFontSizePx] = useState<number>(17);
+  const [fontSizePx, setFontSizePx] = useState<number>(18);
 
   useEffect(() => {
     let cancelled = false;
@@ -171,11 +173,16 @@ export function EpubReaderView({
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch(blobUrl);
-        if (!res.ok) {
-          throw new Error('Failed to fetch EPUB');
+        let arrayBuf: ArrayBuffer;
+        if (blob) {
+          arrayBuf = await blob.arrayBuffer();
+        } else {
+          const res = await fetch(blobUrl);
+          if (!res.ok) {
+            throw new Error('Failed to fetch EPUB');
+          }
+          arrayBuf = await res.arrayBuffer();
         }
-        const arrayBuf = await res.arrayBuffer();
         if (cancelled) {
           return;
         }
@@ -340,7 +347,7 @@ export function EpubReaderView({
         URL.revokeObjectURL(u);
       }
     };
-  }, [blobUrl, t]);
+  }, [blob, blobUrl, t]);
 
   const goToChapter = useCallback(
     (nextIdx: number): void => {
@@ -448,7 +455,7 @@ export function EpubReaderView({
           </div>
         ) : currentChapter ? (
           <article
-            className="mx-auto max-w-2xl leading-relaxed space-y-4 [&_p]:mb-4 [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-4 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:mb-3 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:mb-2 [&_a]:underline"
+            className="mx-auto max-w-4xl leading-loose space-y-4 [&_p]:mb-4 [&_h1]:text-2xl [&_h1]:font-bold [&_h1]:mb-5 [&_h2]:text-xl [&_h2]:font-semibold [&_h2]:mb-4 [&_h3]:text-lg [&_h3]:font-semibold [&_h3]:mb-3 [&_a]:underline [&_img]:max-w-full [&_img]:h-auto [&_img]:mx-auto [&_img]:my-4 [&_img]:rounded-xl"
             style={{
               fontSize: `${fontSizePx}px`,
               fontFamily:

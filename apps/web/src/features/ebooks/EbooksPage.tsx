@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
@@ -97,6 +98,7 @@ export function EbooksPage() {
 
   // Reader modal state
   const [activeBook, setActiveBook] = useState<EbookItemDto | null>(null);
+  const [bookBlob, setBookBlob] = useState<Blob | null>(null);
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
   const [readerLoading, setReaderLoading] = useState<boolean>(false);
   const [readerError, setReaderError] = useState<string | null>(null);
@@ -212,6 +214,7 @@ export function EbooksPage() {
     setActiveBook(book);
     setCurrentPage(Math.max(1, book.currentPage || 1));
     setTotalPages(Math.max(1, book.totalPages || 1));
+    setBookBlob(null);
     setBlobUrl(null);
     setReaderError(null);
     setReaderLoading(true);
@@ -219,6 +222,7 @@ export function EbooksPage() {
     try {
       const result = await fetchEbookBlobUrl(book.fileId);
       blobUrlRef.current = result.blobUrl;
+      setBookBlob(result.blob);
       setBlobUrl(result.blobUrl);
     } catch (error: unknown) {
       setReaderError(resolveError(error));
@@ -232,6 +236,7 @@ export function EbooksPage() {
       URL.revokeObjectURL(blobUrlRef.current);
       blobUrlRef.current = null;
     }
+    setBookBlob(null);
     setBlobUrl(null);
     setActiveBook(null);
     setReaderError(null);
@@ -242,6 +247,8 @@ export function EbooksPage() {
     if (!activeBook) {
       return;
     }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
         closeReader();
@@ -249,6 +256,7 @@ export function EbooksPage() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => {
+      document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [activeBook, closeReader]);
@@ -574,15 +582,16 @@ export function EbooksPage() {
         </div>
       )}
 
-      {/* Fullscreen Reader Modal */}
-      {activeBook && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={activeBook.name}
-          data-theme={readerThemeAttr}
-          className={`fixed inset-0 z-50 flex flex-col bg-[var(--fmkal-bg-canvas)] text-[var(--fmkal-text-primary)] ${readerFilterClass}`}
-        >
+      {/* Fullscreen Reader Modal (portaled to body so ancestor transforms never clip it) */}
+      {activeBook &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={activeBook.name}
+            data-theme={readerThemeAttr}
+            className={`fixed inset-0 z-[100] w-screen h-[100dvh] flex flex-col bg-[var(--fmkal-bg-canvas)] text-[var(--fmkal-text-primary)] ${readerFilterClass}`}
+          >
           {/* Reader Header */}
           <header className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-modal)]">
             <div className="min-w-0">
@@ -705,50 +714,58 @@ export function EbooksPage() {
           </header>
 
           {/* Reader Stage */}
-          <div className="flex-1 min-h-0 p-4 flex items-center justify-center">
+          <div className="flex-1 min-h-0 w-full p-2 sm:p-4 flex flex-col">
             {readerLoading ? (
-              <Loader2
-                size={26}
-                className="animate-spin text-[var(--fmkal-glow-teal)]"
-                aria-hidden="true"
-              />
+              <div className="flex-1 flex items-center justify-center">
+                <Loader2
+                  size={28}
+                  className="animate-spin text-[var(--fmkal-glow-teal)]"
+                  aria-hidden="true"
+                />
+              </div>
             ) : readerError ? (
-              <div
-                role="alert"
-                className="flex items-center gap-2 px-4 py-3 rounded-2xl bg-[var(--fmkal-accent-danger-soft)] text-sm text-[var(--fmkal-accent-danger)]"
-              >
-                <AlertTriangle size={16} aria-hidden="true" />
-                <span>{readerError}</span>
+              <div className="flex-1 flex items-center justify-center">
+                <div
+                  role="alert"
+                  className="flex items-center gap-2 px-4 py-3 rounded-2xl bg-[var(--fmkal-accent-danger-soft)] text-sm text-[var(--fmkal-accent-danger)]"
+                >
+                  <AlertTriangle size={16} aria-hidden="true" />
+                  <span>{readerError}</span>
+                </div>
               </div>
             ) : activeBook.format === 'pdf' && blobUrl ? (
               <iframe
                 key={`${blobUrl}-${currentPage}`}
                 title={activeBook.name}
                 src={`${blobUrl}#page=${currentPage}`}
-                className="w-full h-full rounded-2xl border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-card)]"
+                className="w-full flex-1 min-h-0 rounded-2xl border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-card)]"
               />
             ) : blobUrl ? (
-              <EpubReaderView
-                blobUrl={blobUrl}
-                initialPage={activeBook.currentPage}
-                theme={readerTheme}
-                onChapterChange={(page, total) => {
-                  setCurrentPage(page);
-                  setTotalPages(Math.max(1, total));
-                  void saveEbookProgress(activeBook.fileId, {
-                    currentPage: page,
-                    totalPages: Math.max(1, total),
-                    percentComplete: Math.min(
-                      100,
-                      Math.round((page / Math.max(1, total)) * 100),
-                    ),
-                  }).catch(() => undefined);
-                }}
-              />
+              <div className="flex-1 min-h-0 w-full">
+                <EpubReaderView
+                  blob={bookBlob}
+                  blobUrl={blobUrl}
+                  initialPage={activeBook.currentPage}
+                  theme={readerTheme}
+                  onChapterChange={(page, total) => {
+                    setCurrentPage(page);
+                    setTotalPages(Math.max(1, total));
+                    void saveEbookProgress(activeBook.fileId, {
+                      currentPage: page,
+                      totalPages: Math.max(1, total),
+                      percentComplete: Math.min(
+                        100,
+                        Math.round((page / Math.max(1, total)) * 100),
+                      ),
+                    }).catch(() => undefined);
+                  }}
+                />
+              </div>
             ) : null}
           </div>
-        </div>
-      )}
+        </div>,
+          document.body,
+        )}
     </div>
   );
 }

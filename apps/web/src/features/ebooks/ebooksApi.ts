@@ -16,6 +16,7 @@ import {
 const API_BASE_PREFIX = '/api/v1';
 
 export interface EbookBlobResult {
+  readonly blob: Blob;
   readonly blobUrl: string;
   readonly contentType: string;
 }
@@ -162,6 +163,7 @@ export async function fetchEbookBlobUrl(
   const blobUrl = URL.createObjectURL(blob);
 
   return {
+    blob,
     blobUrl,
     contentType,
   };
