@@ -227,6 +227,10 @@ export class UpdateSystemSettingsDto implements UpdateSystemSettingsRequest {
 
   @IsOptional()
   @IsBoolean()
+  agentPairingEnabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   announcementActive?: boolean;
 
   @IsOptional()

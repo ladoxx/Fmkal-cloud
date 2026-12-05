@@ -663,6 +663,7 @@
     "approvalPinPlaceholder": "Enter Change Approval Password",
     "approvalConfirm": "Approve & Apply",
     "centralStorageEnabledForUsers": "Allow central server storage for standard users",
+    "agentPairingEnabled": "Allow New Agent / Device Pairings (Emergency Kill-Switch)",
     "tabDevicesV2": "v2 Devices & Shares",
     "storageCardTitle": "External SSD & Local Server Storage Pools",
     "storageCardDesc": "Attach external SSDs or local server directories as storage pools, switch the default disk, and monitor mount status.",

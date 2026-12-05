@@ -1,3 +1,6 @@
+import * as os from 'os';
+import { randomUUID } from 'crypto';
+import { diskStorage } from 'multer';
 import {
   Body,
   Controller,
@@ -154,6 +157,11 @@ export class DevicesController {
   @UseGuards(JwtAuthGuard)
   @UseInterceptors(
     FileInterceptor('file', {
+      storage: diskStorage({
+        destination: os.tmpdir(),
+        filename: (_req, _file, cb) =>
+          cb(null, `fmkal-dev-upload-${randomUUID()}.tmp`),
+      }),
       limits: { fileSize: MAX_DEVICE_UPLOAD_BYTES },
     }),
   )
@@ -792,6 +800,11 @@ export class DevicesController {
   @UseGuards(JwtAuthGuard)
   @UseInterceptors(
     FileInterceptor('file', {
+      storage: diskStorage({
+        destination: os.tmpdir(),
+        filename: (_req, _file, cb) =>
+          cb(null, `fmkal-dev-upload-${randomUUID()}.tmp`),
+      }),
       limits: { fileSize: MAX_DEVICE_UPLOAD_BYTES },
     }),
   )

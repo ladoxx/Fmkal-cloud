@@ -890,6 +890,7 @@ export interface AdminSystemSettingsDto {
   demoLastResetAt: string | null;
   hasMasterApprovalPin: boolean;
   centralStorageEnabledForUsers: boolean;
+  agentPairingEnabled: boolean;
   announcementActive: boolean;
   announcementLevel: SystemAnnouncementLevel;
   announcementText: string;
@@ -900,6 +901,7 @@ export interface UpdateSystemSettingsRequest {
   maintenanceMode?: boolean;
   demoResetIntervalMin?: number;
   centralStorageEnabledForUsers?: boolean;
+  agentPairingEnabled?: boolean;
   announcementActive?: boolean;
   announcementLevel?: SystemAnnouncementLevel;
   announcementText?: string;

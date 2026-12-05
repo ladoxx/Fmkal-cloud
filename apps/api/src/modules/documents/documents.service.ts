@@ -544,6 +544,15 @@ export class DocumentsService {
     const onlyOfficeJwtSecret = this.configService
       .get<string>('ONLYOFFICE_JWT_SECRET')
       ?.trim();
+    const isProd =
+      this.configService.get<string>('NODE_ENV')?.trim() === 'production';
+
+    if (isProd && !onlyOfficeJwtSecret) {
+      throw new ServiceUnavailableException({
+        code: 'ONLYOFFICE_JWT_NOT_CONFIGURED',
+        messageKey: 'errors.serviceUnavailable',
+      });
+    }
 
     let verifiedCallbackSource: Record<string, unknown> = body;
     if (onlyOfficeJwtSecret) {

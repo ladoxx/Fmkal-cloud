@@ -29,6 +29,7 @@ import * as fsp from 'fs/promises';
 import { promisify } from 'util';
 
 const scryptAsync = promisify(scrypt);
+import { RedisSecurityService } from '../../common/redis-security.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { CryptoService } from '../security/crypto.service';
@@ -76,15 +77,13 @@ const LOCKOUT_DURATIONS_MS = [5 * 60_000, 15 * 60_000, 60 * 60_000] as const;
 
 @Injectable()
 export class VaultService {
-  private readonly unlockAttempts = new Map<string, UnlockAttemptState>();
-  private readonly revokedVaultJtis = new Map<string, number>();
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService,
     private readonly crypto: CryptoService,
     private readonly storageEngine: StorageEngineService,
     private readonly configService: ConfigService,
+    private readonly redisSecurity: RedisSecurityService,
   ) {}
 
   private getVaultJwtSecret(): string {
@@ -98,17 +97,10 @@ export class VaultService {
     return createHash('sha256').update(`${base}:fmkal-vault-v2`).digest('hex');
   }
 
-  private pruneRevokedJtis(): void {
-    const now = Date.now();
-    for (const [jti, expMs] of this.revokedVaultJtis.entries()) {
-      if (expMs <= now) {
-        this.revokedVaultJtis.delete(jti);
-      }
-    }
-  }
-
-  private assertNotRateLimited(key: string): void {
-    const state = this.unlockAttempts.get(key);
+  private async assertNotRateLimited(key: string): Promise<void> {
+    const state = await this.redisSecurity.getJson<UnlockAttemptState>(
+      `fmkal:vault:lock:${key}`,
+    );
     if (!state) {
       return;
     }
@@ -123,13 +115,16 @@ export class VaultService {
       );
     }
     if (now - state.lastAttemptMs > 60 * 60_000) {
-      this.unlockAttempts.delete(key);
+      await this.redisSecurity.deleteSecurityKey(`fmkal:vault:lock:${key}`);
     }
   }
 
-  private recordUnlockFailure(key: string): void {
+  private async recordUnlockFailure(key: string): Promise<void> {
     const now = Date.now();
-    const prev = this.unlockAttempts.get(key) ?? {
+    const redisKey = `fmkal:vault:lock:${key}`;
+    const prev = (await this.redisSecurity.getJson<UnlockAttemptState>(
+      redisKey,
+    )) ?? {
       failures: 0,
       lockoutStage: 0,
       lockedUntilMs: 0,
@@ -141,18 +136,26 @@ export class VaultService {
         LOCKOUT_DURATIONS_MS[
           Math.min(prev.lockoutStage, LOCKOUT_DURATIONS_MS.length - 1)
         ];
-      this.unlockAttempts.set(key, {
-        failures: 0,
-        lockoutStage: prev.lockoutStage + 1,
-        lockedUntilMs: now + duration,
-        lastAttemptMs: now,
-      });
+      await this.redisSecurity.setJson(
+        redisKey,
+        {
+          failures: 0,
+          lockoutStage: prev.lockoutStage + 1,
+          lockedUntilMs: now + duration,
+          lastAttemptMs: now,
+        },
+        Math.ceil(duration / 1000) + 3600,
+      );
     } else {
-      this.unlockAttempts.set(key, {
-        ...prev,
-        failures: nextFailures,
-        lastAttemptMs: now,
-      });
+      await this.redisSecurity.setJson(
+        redisKey,
+        {
+          ...prev,
+          failures: nextFailures,
+          lastAttemptMs: now,
+        },
+        3600,
+      );
     }
   }
 
@@ -224,7 +227,7 @@ export class VaultService {
     this.assertNotDemo(user);
 
     const rateKey = `${user.sub}:${meta.ipAddress ?? 'local'}`;
-    this.assertNotRateLimited(rateKey);
+    await this.assertNotRateLimited(rateKey);
 
     const config = await this.prisma.userVaultConfig.findUnique({
       where: { userId: user.sub },
@@ -240,7 +243,7 @@ export class VaultService {
 
     const pinValid = await this.crypto.verifySecret(config.pinHash, dto.pin);
     if (!pinValid) {
-      this.recordUnlockFailure(rateKey);
+      await this.recordUnlockFailure(rateKey);
       await this.prisma.auditLog.create({
         data: {
           actorId: user.sub,
@@ -258,7 +261,7 @@ export class VaultService {
       });
     }
 
-    this.unlockAttempts.delete(rateKey);
+    await this.redisSecurity.deleteSecurityKey(`fmkal:vault:lock:${rateKey}`);
 
     const derivedKey = (await scryptAsync(
       dto.pin,
@@ -313,10 +316,10 @@ export class VaultService {
           { secret: this.getVaultJwtSecret() },
         );
         if (payload.jti) {
-          this.pruneRevokedJtis();
-          this.revokedVaultJtis.set(
-            payload.jti,
-            Date.now() + VAULT_SESSION_TTL_SEC * 1000,
+          await this.redisSecurity.setJson(
+            `fmkal:vault:revoked:${payload.jti}`,
+            true,
+            VAULT_SESSION_TTL_SEC,
           );
         }
       } catch {
@@ -364,12 +367,19 @@ export class VaultService {
       });
     }
 
-    this.pruneRevokedJtis();
+    const isRevoked = payload.jti
+      ? Boolean(
+          await this.redisSecurity.getJson<boolean>(
+            `fmkal:vault:revoked:${payload.jti}`,
+          ),
+        )
+      : false;
+
     if (
       payload.purpose !== 'vault-session' ||
       payload.sub !== user.sub ||
       (payload.sid && payload.sid !== user.sessionId) ||
-      (payload.jti && this.revokedVaultJtis.has(payload.jti)) ||
+      isRevoked ||
       typeof payload.wk !== 'string' ||
       payload.wk.length === 0
     ) {

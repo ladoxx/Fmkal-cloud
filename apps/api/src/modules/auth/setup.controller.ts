@@ -34,6 +34,7 @@ export class SetupController {
 
   @Post('verify-token')
   @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
   async verifyToken(
     @Body() dto: SetupVerifyTokenDto,
   ): Promise<ApiResponse<{ valid: boolean }>> {

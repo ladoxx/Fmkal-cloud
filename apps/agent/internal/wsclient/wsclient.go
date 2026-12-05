@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -67,6 +68,11 @@ func Dial(ctx context.Context, rawURL string, headers http.Header) (*Conn, error
 	host := u.Hostname()
 	if host == "" {
 		return nil, errors.New("wsclient: missing host in url")
+	}
+
+	// Enforce wss:// for public/remote servers unless FMKAL_ALLOW_INSECURE_WS=true
+	if !useTLS && !isLocalOrPrivateHost(host) && !strings.EqualFold(strings.TrimSpace(os.Getenv("FMKAL_ALLOW_INSECURE_WS")), "true") {
+		return nil, fmt.Errorf("wsclient: refusing insecure ws:// connection to remote host %q (use wss:// or set FMKAL_ALLOW_INSECURE_WS=true)", host)
 	}
 	port := u.Port()
 	if port == "" {
@@ -173,6 +179,18 @@ func Dial(ctx context.Context, rawURL string, headers http.Header) (*Conn, error
 		br:              br,
 		maxMessageBytes: defaultMaxMessageBytes,
 	}, nil
+}
+
+func isLocalOrPrivateHost(host string) bool {
+	lower := strings.ToLower(strings.TrimSpace(host))
+	if lower == "localhost" || strings.HasSuffix(lower, ".local") {
+		return true
+	}
+	ip := net.ParseIP(lower)
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast()
 }
 
 // SetReadDeadline sets the read deadline on the underlying network connection.

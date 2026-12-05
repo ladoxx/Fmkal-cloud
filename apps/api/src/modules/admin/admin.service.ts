@@ -542,7 +542,7 @@ export class AdminService {
       });
     }
 
-    const mountPath = dto.mountPath.trim();
+    const mountPath = this.validateStorageMountPath(dto.mountPath);
     const markerFile = (dto.markerFile?.trim() || '.fmkal-mount').trim();
     if (!/^\.fmkal-[a-z0-9._-]{1,48}$/i.test(markerFile)) {
       throw new BadRequestException({
@@ -637,6 +637,22 @@ export class AdminService {
       });
     }
 
+    const nextMountPath =
+      dto.mountPath !== undefined
+        ? this.validateStorageMountPath(dto.mountPath)
+        : undefined;
+    let nextMarkerFile: string | undefined = undefined;
+    if (dto.markerFile !== undefined) {
+      const candidate = (dto.markerFile.trim() || '.fmkal-mount').trim();
+      if (!/^\.fmkal-[a-z0-9._-]{1,48}$/i.test(candidate)) {
+        throw new BadRequestException({
+          code: 'INVALID_MARKER_FILE',
+          messageKey: 'errors.invalidInput',
+        });
+      }
+      nextMarkerFile = candidate;
+    }
+
     const updated = await this.prisma.$transaction(async (tx) => {
       if (dto.isDefault === true) {
         await tx.storagePool.updateMany({
@@ -649,12 +665,8 @@ export class AdminService {
         where: { id: existing.id },
         data: {
           ...(dto.name !== undefined ? { name: dto.name.trim() } : {}),
-          ...(dto.mountPath !== undefined
-            ? { mountPath: dto.mountPath.trim() }
-            : {}),
-          ...(dto.markerFile !== undefined
-            ? { markerFile: dto.markerFile.trim() || '.fmkal-mount' }
-            : {}),
+          ...(nextMountPath !== undefined ? { mountPath: nextMountPath } : {}),
+          ...(nextMarkerFile !== undefined ? { markerFile: nextMarkerFile } : {}),
           ...(dto.isDefault !== undefined ? { isDefault: dto.isDefault } : {}),
           ...(dto.isReadOnly !== undefined
             ? { isReadOnly: dto.isReadOnly }
@@ -878,6 +890,7 @@ export class AdminService {
       hasMasterApprovalPin: Boolean(config?.superAdminApprovalHash),
       centralStorageEnabledForUsers:
         config?.centralStorageEnabledForUsers ?? false,
+      agentPairingEnabled: config?.agentPairingEnabled ?? true,
       announcementActive: config?.announcementActive ?? false,
       announcementLevel:
         (config?.announcementLevel as SystemAnnouncementLevel) ?? 'info',
@@ -899,6 +912,7 @@ export class AdminService {
         demoResetIntervalMin: dto.demoResetIntervalMin ?? 60,
         centralStorageEnabledForUsers:
           dto.centralStorageEnabledForUsers ?? false,
+        agentPairingEnabled: dto.agentPairingEnabled ?? true,
         announcementActive: dto.announcementActive ?? false,
         announcementLevel: dto.announcementLevel ?? 'info',
         announcementText: dto.announcementText?.trim() ?? null,
@@ -915,6 +929,9 @@ export class AdminService {
           ? {
               centralStorageEnabledForUsers: dto.centralStorageEnabledForUsers,
             }
+          : {}),
+        ...(dto.agentPairingEnabled !== undefined
+          ? { agentPairingEnabled: dto.agentPairingEnabled }
           : {}),
         ...(dto.announcementActive !== undefined
           ? { announcementActive: dto.announcementActive }
@@ -951,6 +968,7 @@ export class AdminService {
         : null,
       hasMasterApprovalPin: Boolean(updated.superAdminApprovalHash),
       centralStorageEnabledForUsers: updated.centralStorageEnabledForUsers,
+      agentPairingEnabled: updated.agentPairingEnabled,
       announcementActive: updated.announcementActive,
       announcementLevel:
         (updated.announcementLevel as SystemAnnouncementLevel) ?? 'info',
@@ -1723,6 +1741,37 @@ export class AdminService {
   // ==========================================================================
   // PRIVATE HELPERS
   // ==========================================================================
+
+  private validateStorageMountPath(rawMountPath: string): string {
+    const trimmed = rawMountPath.trim();
+    if (!trimmed || trimmed.includes('\0') || trimmed.includes('..')) {
+      throw new BadRequestException({
+        code: 'INVALID_MOUNT_PATH',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+    const normalized = path.posix.normalize(trimmed.replace(/\\/g, '/'));
+    const envPrefixes = (process.env.ALLOWED_STORAGE_ROOTS ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const allowedPrefixes =
+      envPrefixes.length > 0
+        ? envPrefixes
+        : ['/mnt/', '/home/', '/media/', '/srv/', '/data/'];
+    const isAllowed = allowedPrefixes.some(
+      (prefix) =>
+        normalized === prefix.replace(/\/+$/, '') ||
+        normalized.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`),
+    );
+    if (!isAllowed) {
+      throw new BadRequestException({
+        code: 'MOUNT_PATH_NOT_ALLOWED',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+    return normalized;
+  }
 
   private async writeAudit(
     actor: AuthenticatedUser,

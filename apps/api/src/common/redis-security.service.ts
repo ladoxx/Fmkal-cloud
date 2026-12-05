@@ -129,11 +129,36 @@ export class RedisSecurityService implements ThrottlerStorage, OnModuleDestroy {
   }
 
   /**
-   * Prevents TOTP replay within the 90s validity window by ensuring each accepted
-   * 30-second counter step is strictly greater than the user's last accepted step.
+   * Prevents TOTP replay within the 90s validity window atomically via Redis Lua
+   * by ensuring each accepted 30-second counter step is strictly greater than
+   * the user's last accepted step.
    */
   async consumeTotpStep(userId: string, step: number): Promise<boolean> {
     const key = `fmkal:totp:last_step:${userId}`;
+    if (this.redis) {
+      try {
+        const lua = `
+          local cur = redis.call('GET', KEYS[1])
+          local nextStep = tonumber(ARGV[1])
+          if cur and tonumber(cur) >= nextStep then
+            return 0
+          end
+          redis.call('SET', KEYS[1], ARGV[1], 'EX', tonumber(ARGV[2]))
+          return 1
+        `;
+        const res = await this.redis.eval(
+          lua,
+          1,
+          key,
+          String(step),
+          String(TOTP_STEP_TTL_SEC),
+        );
+        return Number(res) === 1;
+      } catch {
+        // Fallback to get/set below if Redis eval fails
+      }
+    }
+
     const existingRaw = await this.getString(key);
     if (existingRaw !== null) {
       const lastStep = Number.parseInt(existingRaw, 10);
@@ -143,6 +168,24 @@ export class RedisSecurityService implements ThrottlerStorage, OnModuleDestroy {
     }
     await this.setString(key, String(step), TOTP_STEP_TTL_SEC);
     return true;
+  }
+
+  async getJson<T>(key: string): Promise<T | null> {
+    const raw = await this.getString(key);
+    if (!raw) return null;
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return null;
+    }
+  }
+
+  async setJson(key: string, value: unknown, ttlSec: number): Promise<void> {
+    await this.setString(key, JSON.stringify(value), ttlSec);
+  }
+
+  async deleteSecurityKey(key: string): Promise<void> {
+    await this.deleteKey(key);
   }
 
   /**

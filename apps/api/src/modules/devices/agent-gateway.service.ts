@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import {
   BadGatewayException,
   BadRequestException,
@@ -41,6 +42,14 @@ const STREAM_TIMEOUT_MS = 120_000;
 const STREAM_CHUNK_SIZE = 524_288;
 const MAX_E2E_READ_PAYLOAD_BYTES = 64 * 1024 * 1024;
 const MAX_SNAPSHOT_ENTRIES = 10_000;
+const MAX_UNAUTH_CONNECTIONS_GLOBAL = 100;
+const MAX_UNAUTH_CONNECTIONS_PER_IP = 5;
+const MAX_PENDING_READ_STREAMS = 16;
+const MAX_STREAM_BUFFER_BYTES = 8 * 1024 * 1024;
+const MAX_WS_WRITE_BUFFERED_BYTES = 4 * 1024 * 1024;
+const MAX_MESSAGES_PER_SECOND = 60;
+const MIN_HEARTBEAT_INTERVAL_MS = 5_000;
+const MIN_SNAPSHOT_INTERVAL_MS = 10_000;
 const ED25519_SPKI_DER_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 
 export interface AgentFsListEntry {
@@ -197,12 +206,18 @@ interface NormalizedFileEntry {
 
 interface ConnectionContext {
   nonce: string;
+  remoteIp: string;
   authenticatedDeviceId: string | null;
   authInFlight: boolean;
   authTimer: NodeJS.Timeout | null;
   stunEndpoint: string | null;
   localIps: string[];
   e2eSupported: boolean;
+  msgWindowStartMs: number;
+  msgWindowCount: number;
+  lastHeartbeatAtMs: number;
+  lastSnapshotAtMs: number;
+  snapshotInFlight: boolean;
 }
 
 @Injectable()
@@ -213,6 +228,8 @@ export class AgentGatewayService
   private readonly liveConnections = new Map<string, WebSocket>();
   private readonly deviceContexts = new Map<string, ConnectionContext>();
   private readonly pendingAuthTimers = new Set<NodeJS.Timeout>();
+  private unauthTotal = 0;
+  private readonly unauthByIp = new Map<string, number>();
   private readonly pendingRpc = new Map<string, PendingRpcEntry>();
   private readonly pendingReadStreams = new Map<
     string,
@@ -251,8 +268,16 @@ export class AgentGatewayService
       maxPayload: MAX_PAYLOAD_BYTES,
     });
 
-    this.wss.on('connection', (socket: WebSocket) => {
-      this.handleConnection(socket);
+    this.wss.on('connection', (socket: WebSocket, req: IncomingMessage) => {
+      const xff = req.headers['x-forwarded-for'];
+      const forwardedIp =
+        typeof xff === 'string'
+          ? xff.split(',')[0]?.trim()
+          : Array.isArray(xff)
+            ? xff[0]?.trim()
+            : '';
+      const remoteIp = forwardedIp || req.socket?.remoteAddress || 'unknown';
+      this.handleConnection(socket, remoteIp);
     });
 
     this.upgradeHandler = (
@@ -654,6 +679,14 @@ export class AgentGatewayService
     rootId: string,
     relativePath: string,
   ): Promise<AgentReadStreamResult> {
+    if (this.pendingReadStreams.size >= MAX_PENDING_READ_STREAMS) {
+      return Promise.reject(
+        new ServiceUnavailableException({
+          code: 'DEVICE_STREAM_BUSY',
+          messageKey: 'errors.serviceUnavailable',
+        }),
+      );
+    }
     const socket = this.getLiveSocketOrThrow(deviceId);
     const reqId = randomUUID();
     const stream = new PassThrough();
@@ -792,6 +825,7 @@ export class AgentGatewayService
           if (socket.readyState !== WebSocket.OPEN) {
             throw this.createDeviceOfflineException();
           }
+          await this.waitForSocketDrain(socket);
           const end = Math.min(offset + STREAM_CHUNK_SIZE, buffer.length);
           const done = end >= buffer.length;
           socket.send(
@@ -836,6 +870,162 @@ export class AgentGatewayService
       sha256,
       mtimeMs: mtimeMs.toString(),
     };
+  }
+
+  /**
+   * Streams a Multer diskStorage temp file to the Go agent in chunks with
+   * WebSocket backpressure so large uploads never exhaust Node.js heap (OOM).
+   */
+  async writeFileToAgent(
+    deviceId: string,
+    rootId: string,
+    relativePath: string,
+    tempFilePath: string,
+    totalBytes: number,
+  ): Promise<AgentWriteResult> {
+    const socket = this.getLiveSocketOrThrow(deviceId);
+    const reqId = randomUUID();
+
+    const responsePromise = new Promise<Record<string, unknown>>(
+      (resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.pendingRpc.delete(reqId);
+          reject(
+            new GatewayTimeoutException({
+              code: 'DEVICE_RPC_TIMEOUT',
+              messageKey: 'devices.errors.rpcTimeout',
+            }),
+          );
+        }, STREAM_TIMEOUT_MS);
+
+        this.pendingRpc.set(reqId, {
+          deviceId,
+          expectedType: 'fs.write.res',
+          resolve,
+          reject,
+          timer,
+        });
+      },
+    );
+
+    const abortWrite = (err: Error) => {
+      const pending = this.pendingRpc.get(reqId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.pendingRpc.delete(reqId);
+        pending.reject(err);
+      }
+    };
+
+    try {
+      if (socket.readyState !== WebSocket.OPEN) {
+        throw this.createDeviceOfflineException();
+      }
+
+      socket.send(
+        JSON.stringify({
+          type: 'fs.write.start',
+          reqId,
+          rootId,
+          relativePath,
+          totalBytes,
+        }),
+      );
+
+      if (totalBytes === 0) {
+        socket.send(
+          JSON.stringify({
+            type: 'fs.write.chunk',
+            reqId,
+            seq: 0,
+            dataB64: '',
+            done: true,
+          }),
+        );
+      } else {
+        const readStream = fs.createReadStream(tempFilePath, {
+          highWaterMark: STREAM_CHUNK_SIZE,
+        });
+        let seq = 0;
+        let sentBytes = 0;
+
+        for await (const rawChunk of readStream) {
+          if (socket.readyState !== WebSocket.OPEN) {
+            readStream.destroy();
+            throw this.createDeviceOfflineException();
+          }
+          await this.waitForSocketDrain(socket);
+          const buf = Buffer.isBuffer(rawChunk)
+            ? rawChunk
+            : Buffer.from(rawChunk as Uint8Array);
+          sentBytes += buf.length;
+          const done = sentBytes >= totalBytes;
+          socket.send(
+            JSON.stringify({
+              type: 'fs.write.chunk',
+              reqId,
+              seq,
+              dataB64: buf.toString('base64'),
+              done,
+            }),
+          );
+          seq += 1;
+        }
+
+        if (sentBytes < totalBytes) {
+          socket.send(
+            JSON.stringify({
+              type: 'fs.write.chunk',
+              reqId,
+              seq,
+              dataB64: '',
+              done: true,
+            }),
+          );
+        }
+      }
+    } catch (err) {
+      const offlineErr =
+        err instanceof ServiceUnavailableException
+          ? err
+          : this.createDeviceOfflineException();
+      abortWrite(offlineErr);
+      return responsePromise.then(() => {
+        throw offlineErr;
+      });
+    }
+
+    const res = await responsePromise;
+    if (res.ok !== true) {
+      throw this.mapAgentError(res.error);
+    }
+
+    const sizeBytes =
+      this.parseNonNegativeBigInt(res.sizeBytes) ?? BigInt(totalBytes);
+    const mtimeMs =
+      this.parseNonNegativeBigInt(res.mtimeMs) ?? BigInt(Date.now());
+    const sha256 =
+      typeof res.sha256 === 'string' && res.sha256.trim()
+        ? res.sha256.trim().slice(0, 128)
+        : null;
+
+    return {
+      sizeBytes: sizeBytes.toString(),
+      sha256,
+      mtimeMs: mtimeMs.toString(),
+    };
+  }
+
+  private async waitForSocketDrain(socket: WebSocket): Promise<void> {
+    let waited = 0;
+    while (
+      socket.readyState === WebSocket.OPEN &&
+      socket.bufferedAmount > MAX_WS_WRITE_BUFFERED_BYTES &&
+      waited < 15_000
+    ) {
+      await new Promise((r) => setTimeout(r, 25));
+      waited += 25;
+    }
   }
 
   requestE2ERead(
@@ -1030,21 +1220,57 @@ export class AgentGatewayService
     };
   }
 
-  private handleConnection(socket: WebSocket): void {
+  private releaseUnauthSlot(remoteIp: string): void {
+    this.unauthTotal = Math.max(0, this.unauthTotal - 1);
+    const prev = this.unauthByIp.get(remoteIp) ?? 0;
+    if (prev <= 1) {
+      this.unauthByIp.delete(remoteIp);
+    } else {
+      this.unauthByIp.set(remoteIp, prev - 1);
+    }
+  }
+
+  private handleConnection(socket: WebSocket, remoteIp: string): void {
+    const ipCount = this.unauthByIp.get(remoteIp) ?? 0;
+    if (
+      this.unauthTotal >= MAX_UNAUTH_CONNECTIONS_GLOBAL ||
+      ipCount >= MAX_UNAUTH_CONNECTIONS_PER_IP
+    ) {
+      this.closeSocket(socket, 4008, 'TOO_MANY_UNAUTH_CONNECTIONS');
+      return;
+    }
+
+    this.unauthTotal += 1;
+    this.unauthByIp.set(remoteIp, ipCount + 1);
+    let releasedUnauth = false;
+    const ensureUnauthReleased = () => {
+      if (!releasedUnauth) {
+        releasedUnauth = true;
+        this.releaseUnauthSlot(remoteIp);
+      }
+    };
+
     const nonce = randomBytes(32).toString('hex');
     const ctx: ConnectionContext = {
       nonce,
+      remoteIp,
       authenticatedDeviceId: null,
       authInFlight: false,
       authTimer: null,
       stunEndpoint: null,
       localIps: [],
       e2eSupported: false,
+      msgWindowStartMs: Date.now(),
+      msgWindowCount: 0,
+      lastHeartbeatAtMs: 0,
+      lastSnapshotAtMs: 0,
+      snapshotInFlight: false,
     };
 
     const timer = setTimeout(() => {
       this.pendingAuthTimers.delete(timer);
       if (!ctx.authenticatedDeviceId) {
+        ensureUnauthReleased();
         this.closeSocket(socket, 4001, 'AUTH_TIMEOUT');
       }
     }, AUTH_TIMEOUT_MS);
@@ -1058,10 +1284,15 @@ export class AgentGatewayService
     });
 
     socket.on('message', (raw: RawData) => {
-      void this.handleMessage(socket, ctx, raw);
+      void this.handleMessage(socket, ctx, raw).then(() => {
+        if (ctx.authenticatedDeviceId) {
+          ensureUnauthReleased();
+        }
+      });
     });
 
     socket.on('close', () => {
+      ensureUnauthReleased();
       this.clearAuthTimer(ctx);
       if (
         ctx.authenticatedDeviceId &&
@@ -1085,6 +1316,18 @@ export class AgentGatewayService
     ctx: ConnectionContext,
     raw: RawData,
   ): Promise<void> {
+    const now = Date.now();
+    if (now - ctx.msgWindowStartMs >= 1_000) {
+      ctx.msgWindowStartMs = now;
+      ctx.msgWindowCount = 1;
+    } else {
+      ctx.msgWindowCount += 1;
+      if (ctx.msgWindowCount > MAX_MESSAGES_PER_SECOND) {
+        this.closeSocket(socket, 4008, 'RATE_LIMITED');
+        return;
+      }
+    }
+
     let parsed: unknown;
     try {
       const text =
@@ -1097,6 +1340,10 @@ export class AgentGatewayService
               : Buffer.from(raw).toString('utf8');
       parsed = JSON.parse(text);
     } catch {
+      if (!ctx.authenticatedDeviceId) {
+        this.closeSocket(socket, 4001, 'INVALID_JSON');
+        return;
+      }
       this.sendJson(socket, {
         type: 'error',
         code: 'INVALID_JSON',
@@ -1106,6 +1353,10 @@ export class AgentGatewayService
     }
 
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      if (!ctx.authenticatedDeviceId) {
+        this.closeSocket(socket, 4001, 'INVALID_MESSAGE');
+        return;
+      }
       this.sendJson(socket, {
         type: 'error',
         code: 'INVALID_MESSAGE',
@@ -1133,6 +1384,10 @@ export class AgentGatewayService
 
     switch (type) {
       case 'heartbeat':
+        if (now - ctx.lastHeartbeatAtMs < MIN_HEARTBEAT_INTERVAL_MS) {
+          return;
+        }
+        ctx.lastHeartbeatAtMs = now;
         await this.handleHeartbeat(
           socket,
           ctx,
@@ -1148,11 +1403,28 @@ export class AgentGatewayService
         });
         break;
       case 'index.snapshot':
-        await this.handleIndexSnapshot(
-          socket,
-          ctx.authenticatedDeviceId,
-          msg as unknown as IndexSnapshotMessage,
-        );
+        if (
+          ctx.snapshotInFlight ||
+          now - ctx.lastSnapshotAtMs < MIN_SNAPSHOT_INTERVAL_MS
+        ) {
+          this.sendJson(socket, {
+            type: 'error',
+            code: 'SNAPSHOT_RATE_LIMITED',
+            message: 'Snapshot rate limit exceeded',
+          });
+          return;
+        }
+        ctx.snapshotInFlight = true;
+        ctx.lastSnapshotAtMs = now;
+        try {
+          await this.handleIndexSnapshot(
+            socket,
+            ctx.authenticatedDeviceId,
+            msg as unknown as IndexSnapshotMessage,
+          );
+        } finally {
+          ctx.snapshotInFlight = false;
+        }
         break;
       case 'fs.list.res':
       case 'fs.op.res':
@@ -1853,6 +2125,24 @@ export class AgentGatewayService
       try {
         const chunk = Buffer.from(msg.dataB64, 'base64');
         if (!entry.stream.destroyed) {
+          if (
+            entry.stream.writableLength + chunk.length >
+            MAX_STREAM_BUFFER_BYTES
+          ) {
+            clearTimeout(entry.timer);
+            this.pendingReadStreams.delete(reqId);
+            const err = new PayloadTooLargeException({
+              code: 'DEVICE_STREAM_BACKPRESSURE',
+              messageKey: 'errors.serviceUnavailable',
+            });
+            if (!entry.started) {
+              entry.rejectStart(err);
+              entry.stream.destroy();
+            } else {
+              entry.stream.destroy(err);
+            }
+            return;
+          }
           entry.stream.write(chunk);
         }
       } catch {

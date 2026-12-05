@@ -663,6 +663,7 @@
     "approvalPinPlaceholder": "Değişiklik Onay Şifresini girin",
     "approvalConfirm": "Onayla ve Uygula",
     "centralStorageEnabledForUsers": "Normal kullanıcılar için merkezi sunucu depolamasına izin ver",
+    "agentPairingEnabled": "Yeni Ajan / Cihaz Eşleştirmelerine İzin Ver (Acil durumda kapatılabilir)",
     "tabDevicesV2": "v2 Cihazlar & Paylaşımlar",
     "storageCardTitle": "Harici SSD ve Yerel Sunucu Depolama Havuzları",
     "storageCardDesc": "Harici SSD veya sunucu üzerindeki yerel klasörleri depolama havuzu olarak ekleyin, varsayılan diski değiştirin ve bağlanma durumunu yönetin.",

@@ -127,6 +127,7 @@ type p2pAnswerMsg struct {
 	DirectSupported      bool              `json:"directSupported"`
 	ICECandidates        []p2pICECandidate `json:"iceCandidates"`
 	AgentEphemeralPubKey string            `json:"agentEphemeralPubKey,omitempty"`
+	AgentEphemeralSig    string            `json:"agentEphemeralSig,omitempty"`
 	STUNEndpoint         string            `json:"stunEndpoint,omitempty"`
 	Reason               string            `json:"reason,omitempty"`
 	Error                string            `json:"error,omitempty"`
@@ -217,6 +218,7 @@ type fsWriteE2EReadyMsg struct {
 	ReqID                string `json:"reqId"`
 	OK                   bool   `json:"ok"`
 	AgentEphemeralPubKey string `json:"agentEphemeralPubKey,omitempty"`
+	AgentEphemeralSig    string `json:"agentEphemeralSig,omitempty"`
 	Error                string `json:"error,omitempty"`
 }
 
@@ -271,6 +273,7 @@ type Runner struct {
 	p2pMu       sync.Mutex
 	p2pSessions map[string]*p2pSession
 
+	readSem     chan struct{}
 	syncTracker *syncwatch.Tracker
 }
 
@@ -284,8 +287,18 @@ func NewRunner(cfg *config.Config, logger *log.Logger) *Runner {
 		logger:       logger,
 		activeWrites: make(map[string]*activeWrite),
 		p2pSessions:  make(map[string]*p2pSession),
+		readSem:      make(chan struct{}, 8),
 		syncTracker:  syncwatch.NewTracker(),
 	}
+}
+
+func (r *Runner) signEphemeralKey(sessionID, clientPub, agentPub string) string {
+	priv, err := agentcrypto.DecodePrivateKey(r.cfg.PrivateKeyB64)
+	if err != nil {
+		return ""
+	}
+	msg := fmt.Sprintf("fmkal-e2e-v2-auth:%s:%s:%s", sessionID, clientPub, agentPub)
+	return agentcrypto.Sign(priv, []byte(msg))
 }
 
 // Run executes the reconnecting agent loop until ctx is cancelled.
@@ -481,18 +494,36 @@ func (r *Runner) runSession(ctx context.Context, wsURL string) (bool, error) {
 			wg.Add(1)
 			go func(m incomingMessage) {
 				defer wg.Done()
+				select {
+				case r.readSem <- struct{}{}:
+					defer func() { <-r.readSem }()
+				case <-sessionCtx.Done():
+					return
+				}
 				r.handleFSHash(sessionCtx, ws, m)
 			}(msg)
 		case "fs.read.start":
 			wg.Add(1)
 			go func(m incomingMessage) {
 				defer wg.Done()
+				select {
+				case r.readSem <- struct{}{}:
+					defer func() { <-r.readSem }()
+				case <-sessionCtx.Done():
+					return
+				}
 				r.handleFSReadStart(sessionCtx, ws, m)
 			}(msg)
 		case "fs.read.e2e.start":
 			wg.Add(1)
 			go func(m incomingMessage) {
 				defer wg.Done()
+				select {
+				case r.readSem <- struct{}{}:
+					defer func() { <-r.readSem }()
+				case <-sessionCtx.Done():
+					return
+				}
 				r.handleFSReadE2EStart(sessionCtx, ws, m)
 			}(msg)
 		case "fs.write.start":
@@ -1575,6 +1606,7 @@ func (r *Runner) handleFSWriteE2EStart(ws *wsclient.Conn, msg incomingMessage) {
 		ReqID:                msg.ReqID,
 		OK:                   true,
 		AgentEphemeralPubKey: agentPubB64,
+		AgentEphemeralSig:    r.signEphemeralKey(msg.ReqID, msg.ClientEphemeralPubKey, agentPubB64),
 	})
 }
 
@@ -1826,6 +1858,7 @@ func (r *Runner) handleP2POffer(ws *wsclient.Conn, msg incomingMessage) {
 		DirectSupported:      false,
 		ICECandidates:        candidates,
 		AgentEphemeralPubKey: agentPubB64,
+		AgentEphemeralSig:    r.signEphemeralKey(sessionID, msg.ClientEphemeralPubKey, agentPubB64),
 		STUNEndpoint:         stunEndpoint,
 		Reason:               "E2E_RELAY_READY",
 	})

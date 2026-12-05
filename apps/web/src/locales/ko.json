@@ -663,6 +663,7 @@
     "approvalPinPlaceholder": "변경 승인 비밀번호 입력",
     "approvalConfirm": "승인 및 적용",
     "centralStorageEnabledForUsers": "일반 사용자에게 중앙 서버 스토리지 사용 허용",
+    "agentPairingEnabled": "새 에이전트 / 기기 페어링 허용 (긴급 중단 스위치)",
     "tabDevicesV2": "v2 기기 및 공유",
     "storageCardTitle": "외장 SSD 및 로컬 서버 스토리지 풀",
     "storageCardDesc": "외장 SSD 또는 서버의 로컬 디렉터리를 스토리지 풀로 추가하고 기본 디스크 변경 및 마운트 상태를 관리합니다.",

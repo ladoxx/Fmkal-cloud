@@ -474,6 +474,7 @@ model SystemConfig {
   demoResetIntervalMin          Int       @default(60)
   demoLastResetAt               DateTime?
   centralStorageEnabledForUsers Boolean   @default(false)
+  agentPairingEnabled           Boolean   @default(true)
   announcementActive            Boolean   @default(false)
   announcementLevel             String    @default("info")
   announcementText              String?

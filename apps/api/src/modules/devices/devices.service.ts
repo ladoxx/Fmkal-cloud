@@ -1,3 +1,4 @@
+import * as fsp from 'fs/promises';
 import {
   BadRequestException,
   ConflictException,
@@ -393,6 +394,17 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       throw new ForbiddenException({
         code: 'DEMO_RESTRICTED',
         messageKey: 'demo.errors.actionForbidden',
+      });
+    }
+
+    const sysCfg = await this.prisma.systemConfig.findUnique({
+      where: { id: 'default' },
+      select: { agentPairingEnabled: true },
+    });
+    if (sysCfg && sysCfg.agentPairingEnabled === false) {
+      throw new ServiceUnavailableException({
+        code: 'AGENT_PAIRING_PAUSED',
+        messageKey: 'devices.errors.pairingPaused',
       });
     }
 
@@ -1521,6 +1533,7 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     const normalizedPath = this.normalizeRelativePath(rawPath, {
       allowEmpty: false,
     });
+    this.assertNotInternalPath(normalizedPath);
 
     const { stream, totalBytes } = await this.agentGateway.openReadStream(
       device.id,
@@ -1845,7 +1858,9 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       { requireNotRevoked: true, requireWritable: true },
     );
 
-    if (!file || !Buffer.isBuffer(file.buffer)) {
+    const hasTempFile = Boolean(file?.path);
+    const hasMemoryBuf = Boolean(file && Buffer.isBuffer(file.buffer));
+    if (!file || (!hasTempFile && !hasMemoryBuf)) {
       throw new BadRequestException({
         code: 'FILE_REQUIRED',
         messageKey: 'errors.invalidInput',
@@ -1861,12 +1876,27 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       { allowEmpty: false },
     );
 
-    const writeResult = await this.agentGateway.writeBufferToAgent(
-      device.id,
-      root.id,
-      targetPath,
-      file.buffer,
-    );
+    let writeResult;
+    try {
+      writeResult = file.path
+        ? await this.agentGateway.writeFileToAgent(
+            device.id,
+            root.id,
+            targetPath,
+            file.path,
+            file.size,
+          )
+        : await this.agentGateway.writeBufferToAgent(
+            device.id,
+            root.id,
+            targetPath,
+            file.buffer,
+          );
+    } finally {
+      if (file.path) {
+        await fsp.unlink(file.path).catch(() => undefined);
+      }
+    }
 
     const upserted = await this.prisma.deviceFileEntry.upsert({
       where: {
@@ -2503,7 +2533,9 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
   ): Promise<UnifiedUploadResponse> {
     this.assertNotDemo(currentUser);
 
-    if (!file || !Buffer.isBuffer(file.buffer)) {
+    const hasTempFile = Boolean(file?.path);
+    const hasMemoryBuf = Boolean(file && Buffer.isBuffer(file.buffer));
+    if (!file || (!hasTempFile && !hasMemoryBuf)) {
       throw new BadRequestException({
         code: 'FILE_REQUIRED',
         messageKey: 'errors.invalidInput',
@@ -2512,6 +2544,9 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
 
     const rawPolicy = (options.policy?.trim().toUpperCase() || 'AUTO') as string;
     if (rawPolicy !== 'AUTO' && rawPolicy !== 'MANUAL') {
+      if (file.path) {
+        await fsp.unlink(file.path).catch(() => undefined);
+      }
       throw new BadRequestException({
         code: 'INVALID_PLACEMENT_POLICY',
         messageKey: 'errors.invalidInput',
@@ -2519,12 +2554,20 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     }
     const policy: PlacementPolicy = rawPolicy;
 
-    const target = await this.selectUploadTarget(currentUser.sub, {
-      policy,
-      deviceId: options.deviceId,
-      rootId: options.rootId,
-      fileSizeBytes: file.size ?? file.buffer.length,
-    });
+    let target: SelectedUploadTarget;
+    try {
+      target = await this.selectUploadTarget(currentUser.sub, {
+        policy,
+        deviceId: options.deviceId,
+        rootId: options.rootId,
+        fileSizeBytes: file.size ?? (file.buffer ? file.buffer.length : 0),
+      });
+    } catch (err) {
+      if (file.path) {
+        await fsp.unlink(file.path).catch(() => undefined);
+      }
+      throw err;
+    }
 
     const uploaded = await this.uploadToRoot(
       currentUser,

@@ -324,6 +324,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
   const [demoIntervalMin, setDemoIntervalMin] = useState<string>('60');
   const [centralStorageEnabledForUsers, setCentralStorageEnabledForUsers] =
     useState<boolean>(true);
+  const [agentPairingEnabled, setAgentPairingEnabled] = useState<boolean>(true);
 
   // Super Admin Master PIN update state
   const [pinCurrentPassword, setPinCurrentPassword] = useState<string>('');
@@ -456,6 +457,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
       setCentralStorageEnabledForUsers(
         settingsData.centralStorageEnabledForUsers,
       );
+      setAgentPairingEnabled(settingsData.agentPairingEnabled);
       setAnnouncementActive(settingsData.announcementActive);
       setAnnouncementLevel(settingsData.announcementLevel);
       setAnnouncementText(settingsData.announcementText);
@@ -964,6 +966,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
             demoResetIntervalMin:
               Number.isFinite(interval) && interval > 0 ? interval : undefined,
             centralStorageEnabledForUsers,
+            agentPairingEnabled,
             announcementActive,
             announcementLevel,
             announcementText: announcementText.trim(),
@@ -972,6 +975,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         );
         setSettings(updated);
         setCentralStorageEnabledForUsers(updated.centralStorageEnabledForUsers);
+        setAgentPairingEnabled(updated.agentPairingEnabled);
         setAnnouncementActive(updated.announcementActive);
         setAnnouncementLevel(updated.announcementLevel);
         setAnnouncementText(updated.announcementText);
@@ -2894,6 +2898,15 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                   className="h-4 w-4 rounded accent-[var(--fmkal-accent-electric)]"
                 />
                 <span>{t('admin.centralStorageEnabledForUsers')}</span>
+              </label>
+              <label className="sm:col-span-2 inline-flex items-center gap-2.5 text-xs font-medium text-[var(--fmkal-text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={agentPairingEnabled}
+                  onChange={(e) => setAgentPairingEnabled(e.target.checked)}
+                  className="h-4 w-4 rounded accent-[var(--fmkal-accent-emerald)]"
+                />
+                <span>{t('admin.agentPairingEnabled')}</span>
               </label>
 
               {/* Global Announcement Banner Settings */}
