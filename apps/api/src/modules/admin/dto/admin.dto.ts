@@ -17,6 +17,7 @@ import {
 } from 'class-validator';
 import {
   StoragePoolType,
+  SubscriptionPlan,
   UserRole,
   type AdminCreateStoragePoolRequest,
   type AdminCreateUserRequest,
@@ -65,6 +66,10 @@ export class AdminCreateUserDto implements AdminCreateUserRequest {
   quotaBytes!: string | null;
 
   @IsOptional()
+  @IsEnum(SubscriptionPlan)
+  subscriptionPlan?: SubscriptionPlan;
+
+  @IsOptional()
   @IsArray()
   @IsString({ each: true })
   enabledModules?: string[];
@@ -90,6 +95,10 @@ export class AdminUpdateUserDto implements AdminUpdateUserRequest {
   @IsString()
   @Matches(/^\d+$/, { message: 'quotaBytes must be a non-negative integer string or null' })
   quotaBytes?: string | null;
+
+  @IsOptional()
+  @IsEnum(SubscriptionPlan)
+  subscriptionPlan?: SubscriptionPlan;
 
   @IsOptional()
   @IsArray()

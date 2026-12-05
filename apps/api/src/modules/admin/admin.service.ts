@@ -119,6 +119,8 @@ export class AdminService {
         role: dto.role,
         quotaBytes,
         discoveryPolicy: dto.role === UserRole.DEMO ? 'NOBODY' : 'CONTACTS_ONLY',
+        subscriptionPlan: dto.subscriptionPlan ?? 'FREE',
+        subscriptionUpdatedAt: dto.subscriptionPlan ? new Date() : null,
         enabledModules: dto.enabledModules ?? [],
         isActive: true,
       },
@@ -191,6 +193,12 @@ export class AdminService {
         ...(dto.role !== undefined ? { role: dto.role } : {}),
         ...(dto.isActive !== undefined ? { isActive: dto.isActive } : {}),
         ...(nextQuotaBytes !== undefined ? { quotaBytes: nextQuotaBytes } : {}),
+        ...(dto.subscriptionPlan !== undefined
+          ? {
+              subscriptionPlan: dto.subscriptionPlan,
+              subscriptionUpdatedAt: new Date(),
+            }
+          : {}),
         ...(dto.enabledModules !== undefined
           ? { enabledModules: dto.enabledModules }
           : {}),
@@ -1304,6 +1312,7 @@ export class AdminService {
       usedBytes: user.usedBytes.toString(),
       totpEnabled: user.totpEnabled,
       enabledModules: user.enabledModules,
+      subscriptionPlan: user.subscriptionPlan as AdminUserItemDto['subscriptionPlan'],
       lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
       createdAt: user.createdAt.toISOString(),
     };

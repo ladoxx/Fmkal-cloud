@@ -19,6 +19,7 @@ import {
 } from '@fmkal/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import { BillingService } from '../billing/billing.service';
 import { AgentGatewayService } from './agent-gateway.service';
 import type { DeviceRequestMeta } from './devices.service';
 import type { AddSyncMemberDto, CreateSyncGroupDto } from './dto/devices.dto';
@@ -75,6 +76,7 @@ export class SyncService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly agentGateway: AgentGatewayService,
+    private readonly billingService: BillingService,
   ) {}
 
   async listSyncGroups(
@@ -94,6 +96,7 @@ export class SyncService {
     dto: CreateSyncGroupDto,
   ): Promise<SyncGroupDto> {
     this.assertNotDemo(currentUser);
+    await this.billingService.assertCanUseAutoSync(currentUser.sub);
 
     const name = dto.name.trim();
     if (!name) {
@@ -153,6 +156,7 @@ export class SyncService {
     dto: AddSyncMemberDto,
   ): Promise<SyncGroupDto> {
     this.assertNotDemo(currentUser);
+    await this.billingService.assertCanUseAutoSync(currentUser.sub);
 
     const group = await this.prisma.syncGroup.findFirst({
       where: { id: groupId, ownerId: currentUser.sub },
@@ -295,6 +299,7 @@ export class SyncService {
     meta: DeviceRequestMeta,
   ): Promise<SyncRunResultDto> {
     this.assertNotDemo(currentUser);
+    await this.billingService.assertCanUseAutoSync(currentUser.sub);
 
     const group = await this.prisma.syncGroup.findFirst({
       where: { id: groupId, ownerId: currentUser.sub },

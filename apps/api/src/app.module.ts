@@ -30,6 +30,7 @@ import { ChatModule } from './modules/chat/chat.module';
 import { VaultModule } from './modules/vault/vault.module';
 import { SystemModule } from './modules/system/system.module';
 import { DevicesModule } from './modules/devices/devices.module';
+import { BillingModule } from './modules/billing/billing.module';
 
 @Module({
   imports: [
@@ -77,6 +78,7 @@ import { DevicesModule } from './modules/devices/devices.module';
     VaultModule,
     SystemModule,
     DevicesModule,
+    BillingModule,
   ],
   providers: [
     {

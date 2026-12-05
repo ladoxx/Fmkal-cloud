@@ -21,6 +21,13 @@ enum UserRole {
   DEMO
 }
 
+enum SubscriptionPlan {
+  FREE
+  PLUS
+  PRO
+  FAMILY
+}
+
 enum AclPermission {
   READ
   WRITE
@@ -110,11 +117,16 @@ model User {
   themeId         String               @default("dark-glass")
   discoveryPolicy ShareDiscoveryPolicy @default(CONTACTS_ONLY)
   dashboardLayout Json?
-  enabledModules  String[]             @default([])
-  lastLoginAt     DateTime?
-  createdAt       DateTime             @default(now())
-  updatedAt       DateTime             @updatedAt
+  enabledModules        String[]             @default([])
+  subscriptionPlan      SubscriptionPlan     @default(FREE)
+  subscriptionUpdatedAt DateTime?
+  familyOwnerId         String?
+  lastLoginAt           DateTime?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
 
+  familyOwner      User?         @relation("FamilyMembers", fields: [familyOwnerId], references: [id], onDelete: SetNull)
+  familyMembers    User[]        @relation("FamilyMembers")
   sessions         Session[]
   createdGroups    Group[]       @relation("GroupCreator")
   groupMemberships GroupMember[]

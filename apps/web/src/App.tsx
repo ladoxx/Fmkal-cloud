@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import {
   BookOpen,
   Calendar,
+  Crown,
   FileText,
   FolderKanban,
   Home,
@@ -74,6 +75,7 @@ interface RouteState {
 
 const VALID_CONTROL_TABS: readonly ControlHubTab[] = [
   'settings',
+  'billing',
   'security',
   'activity',
   'storage',
@@ -359,6 +361,7 @@ export function App() {
     { id: 'sharing', label: t('nav.sharing'), icon: <Share2 size={18} /> },
     { id: 'vault', label: t('nav.vault'), icon: <Lock size={18} />, dividerBefore: true },
     { id: 'smart-tools', label: t('smartTools.title'), icon: <ScanSearch size={18} /> },
+    { id: 'billing', label: t('nav.billing'), icon: <Crown size={18} /> },
     { id: 'settings', label: t('nav.settings'), icon: <Settings size={18} /> },
   ];
 

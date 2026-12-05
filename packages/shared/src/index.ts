@@ -5,6 +5,195 @@ export enum UserRole {
   DEMO = 'DEMO',
 }
 
+export enum SubscriptionPlan {
+  FREE = 'FREE',
+  PLUS = 'PLUS',
+  PRO = 'PRO',
+  FAMILY = 'FAMILY',
+}
+
+export type TransferPriorityTier = 'standard' | 'elevated' | 'priority';
+
+export interface SubscriptionPlanFeatures {
+  readonly basicFileManagement: boolean;
+  readonly basicFileTransfer: boolean;
+  readonly basicSharing: boolean;
+  readonly autoFolderSync: boolean;
+  readonly advancedSync: boolean;
+  readonly fileVersionHistory: boolean;
+  readonly advancedSharing: boolean;
+  readonly autoStoragePlacement: boolean;
+  readonly advancedConflictManagement: boolean;
+  readonly familySharedSpace: boolean;
+  readonly separatePrivateAccounts: boolean;
+  readonly familyAdminPanel: boolean;
+  readonly transferPriority: TransferPriorityTier;
+  readonly supportLevel: 'standard' | 'priority';
+}
+
+export interface SubscriptionPlanSpec {
+  readonly id: SubscriptionPlan;
+  readonly name: string;
+  readonly monthlyPriceKrw: number;
+  readonly currency: 'KRW';
+  readonly recommended: boolean;
+  readonly maxUsers: number;
+  readonly maxDevicesPerUser: number;
+  readonly maxTotalDevices: number;
+  readonly features: SubscriptionPlanFeatures;
+}
+
+export const SUBSCRIPTION_PLANS: Readonly<
+  Record<SubscriptionPlan, SubscriptionPlanSpec>
+> = {
+  [SubscriptionPlan.FREE]: {
+    id: SubscriptionPlan.FREE,
+    name: 'Free',
+    monthlyPriceKrw: 0,
+    currency: 'KRW',
+    recommended: false,
+    maxUsers: 1,
+    maxDevicesPerUser: 2,
+    maxTotalDevices: 2,
+    features: {
+      basicFileManagement: true,
+      basicFileTransfer: true,
+      basicSharing: true,
+      autoFolderSync: false,
+      advancedSync: false,
+      fileVersionHistory: false,
+      advancedSharing: false,
+      autoStoragePlacement: false,
+      advancedConflictManagement: false,
+      familySharedSpace: false,
+      separatePrivateAccounts: false,
+      familyAdminPanel: false,
+      transferPriority: 'standard',
+      supportLevel: 'standard',
+    },
+  },
+  [SubscriptionPlan.PLUS]: {
+    id: SubscriptionPlan.PLUS,
+    name: 'Plus',
+    monthlyPriceKrw: 4900,
+    currency: 'KRW',
+    recommended: false,
+    maxUsers: 1,
+    maxDevicesPerUser: 4,
+    maxTotalDevices: 4,
+    features: {
+      basicFileManagement: true,
+      basicFileTransfer: true,
+      basicSharing: true,
+      autoFolderSync: true,
+      advancedSync: false,
+      fileVersionHistory: true,
+      advancedSharing: true,
+      autoStoragePlacement: false,
+      advancedConflictManagement: false,
+      familySharedSpace: false,
+      separatePrivateAccounts: false,
+      familyAdminPanel: false,
+      transferPriority: 'elevated',
+      supportLevel: 'standard',
+    },
+  },
+  [SubscriptionPlan.PRO]: {
+    id: SubscriptionPlan.PRO,
+    name: 'Pro',
+    monthlyPriceKrw: 9900,
+    currency: 'KRW',
+    recommended: true,
+    maxUsers: 1,
+    maxDevicesPerUser: 10,
+    maxTotalDevices: 10,
+    features: {
+      basicFileManagement: true,
+      basicFileTransfer: true,
+      basicSharing: true,
+      autoFolderSync: true,
+      advancedSync: true,
+      fileVersionHistory: true,
+      advancedSharing: true,
+      autoStoragePlacement: true,
+      advancedConflictManagement: true,
+      familySharedSpace: false,
+      separatePrivateAccounts: false,
+      familyAdminPanel: false,
+      transferPriority: 'priority',
+      supportLevel: 'priority',
+    },
+  },
+  [SubscriptionPlan.FAMILY]: {
+    id: SubscriptionPlan.FAMILY,
+    name: 'Family',
+    monthlyPriceKrw: 19900,
+    currency: 'KRW',
+    recommended: false,
+    maxUsers: 5,
+    maxDevicesPerUser: 4,
+    maxTotalDevices: 20,
+    features: {
+      basicFileManagement: true,
+      basicFileTransfer: true,
+      basicSharing: true,
+      autoFolderSync: true,
+      advancedSync: true,
+      fileVersionHistory: true,
+      advancedSharing: true,
+      autoStoragePlacement: true,
+      advancedConflictManagement: true,
+      familySharedSpace: true,
+      separatePrivateAccounts: true,
+      familyAdminPanel: true,
+      transferPriority: 'priority',
+      supportLevel: 'priority',
+    },
+  },
+};
+
+export interface UserSubscriptionSummaryDto {
+  readonly assignedPlan: SubscriptionPlan;
+  readonly effectivePlan: SubscriptionPlan;
+  readonly planSpec: SubscriptionPlanSpec;
+  readonly isUnlimitedAdmin: boolean;
+  readonly isFamilyOwner: boolean;
+  readonly familyOwnerUsername: string | null;
+  readonly activeDevicesCount: number;
+  readonly familyMembersCount: number;
+  readonly familyTotalDevicesCount: number;
+  readonly subscriptionUpdatedAt: string | null;
+}
+
+export interface FamilyMemberDto {
+  readonly id: string;
+  readonly username: string;
+  readonly email: string;
+  readonly displayName: string;
+  readonly isOwner: boolean;
+  readonly activeDevicesCount: number;
+  readonly maxDevicesPerUser: number;
+  readonly createdAt: string;
+}
+
+export interface FamilyPlanOverviewDto {
+  readonly isEligible: boolean;
+  readonly isOwner: boolean;
+  readonly maxUsers: number;
+  readonly maxDevicesPerUser: number;
+  readonly maxTotalDevices: number;
+  readonly totalDevicesUsed: number;
+  readonly members: readonly FamilyMemberDto[];
+}
+
+export interface SelectSubscriptionPlanRequest {
+  readonly plan: SubscriptionPlan;
+}
+
+export interface AddFamilyMemberRequest {
+  readonly identifier: string;
+}
+
 export enum AclPermission {
   READ = 'READ',
   WRITE = 'WRITE',
@@ -174,6 +363,7 @@ export interface AuthUserProfile {
   themeId: string;
   discoveryPolicy: ShareDiscoveryPolicy;
   enabledModules: string[];
+  subscriptionPlan?: SubscriptionPlan;
   lastLoginAt: string | null;
 }
 
@@ -557,6 +747,7 @@ export interface AdminUserItemDto {
   usedBytes: string;
   totpEnabled: boolean;
   enabledModules: string[];
+  subscriptionPlan: SubscriptionPlan;
   lastLoginAt: string | null;
   createdAt: string;
 }
@@ -568,6 +759,7 @@ export interface AdminCreateUserRequest {
   password: string;
   role: UserRole;
   quotaBytes: string | null;
+  subscriptionPlan?: SubscriptionPlan;
   enabledModules?: string[];
 }
 
@@ -576,6 +768,7 @@ export interface AdminUpdateUserRequest {
   role?: UserRole;
   isActive?: boolean;
   quotaBytes?: string | null;
+  subscriptionPlan?: SubscriptionPlan;
   enabledModules?: string[];
 }
 

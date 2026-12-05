@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import {
   Activity,
   Cpu,
+  Crown,
   HardDrive,
   Languages,
   LogOut,
@@ -28,10 +29,12 @@ import { useAuth } from '../../stores/authStore';
 import { SecurityCenterPage } from '../security/SecurityCenterPage';
 import { ActivityCenterPage } from '../activity/ActivityCenterPage';
 import { AdminPanelPage } from '../admin/AdminPanelPage';
+import { BillingPlansPage } from '../billing/BillingPlansPage';
 import { SystemMonitorPage } from '../system/SystemMonitorPage';
 
 export type ControlHubTab =
   | 'settings'
+  | 'billing'
   | 'security'
   | 'activity'
   | 'storage'
@@ -83,6 +86,7 @@ export function ControlHubPage({
     readonly icon: React.ReactNode;
   }> = [
     { id: 'settings', label: t('nav.settings'), icon: <Settings size={15} /> },
+    { id: 'billing', label: t('nav.billing'), icon: <Crown size={15} /> },
     { id: 'security', label: t('nav.security'), icon: <ShieldCheck size={15} /> },
     { id: 'activity', label: t('activity.title'), icon: <Activity size={15} /> },
     ...(isAdmin
@@ -123,7 +127,9 @@ export function ControlHubPage({
         ))}
       </div>
 
-      {resolvedTab === 'security' ? (
+      {resolvedTab === 'billing' ? (
+        <BillingPlansPage />
+      ) : resolvedTab === 'security' ? (
         <SecurityCenterPage />
       ) : resolvedTab === 'activity' ? (
         <ActivityCenterPage />

@@ -49,6 +49,7 @@ import type { PassThrough } from 'stream';
 import { RedisSecurityService } from '../../common/redis-security.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import { BillingService } from '../billing/billing.service';
 import { CryptoService } from '../security/crypto.service';
 import { AgentGatewayService } from './agent-gateway.service';
 import type {
@@ -168,6 +169,7 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     private readonly configService: ConfigService,
     private readonly agentGateway: AgentGatewayService,
     private readonly crypto: CryptoService,
+    private readonly billingService: BillingService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -393,6 +395,8 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
         messageKey: 'demo.errors.actionForbidden',
       });
     }
+
+    await this.billingService.assertCanAddDevice(currentUser.sub);
 
     const code = this.generatePairingCode();
     const codeHash = this.sha256(code);

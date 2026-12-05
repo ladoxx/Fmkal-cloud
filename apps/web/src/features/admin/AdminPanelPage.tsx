@@ -33,7 +33,12 @@ import {
   Wifi,
   WifiOff,
 } from 'lucide-react';
-import { DeviceStatus, StoragePoolType, UserRole } from '@fmkal/shared';
+import {
+  DeviceStatus,
+  StoragePoolType,
+  SubscriptionPlan,
+  UserRole,
+} from '@fmkal/shared';
 import type {
   AdminAuditLogItemDto,
   AdminGroupDto,
@@ -242,6 +247,8 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
   const [newDisplayName, setNewDisplayName] = useState<string>('');
   const [newPassword, setNewPassword] = useState<string>('');
   const [newRole, setNewRole] = useState<UserRole>(UserRole.USER);
+  const [newSubscriptionPlan, setNewSubscriptionPlan] =
+    useState<SubscriptionPlan>(SubscriptionPlan.FREE);
   const [newQuotaGb, setNewQuotaGb] = useState<string>('10');
   const [newUnlimitedQuota, setNewUnlimitedQuota] = useState<boolean>(false);
 
@@ -504,6 +511,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
             password: newPassword,
             role: newRole,
             quotaBytes,
+            subscriptionPlan: newSubscriptionPlan,
           },
           pin,
         );
@@ -511,6 +519,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         setNewEmail('');
         setNewDisplayName('');
         setNewPassword('');
+        setNewSubscriptionPlan(SubscriptionPlan.FREE);
         await loadAll();
       } finally {
         setBusyId(null);
@@ -523,6 +532,22 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
       setBusyId(target.id);
       try {
         await updateAdminUser(target.id, { isActive: !target.isActive }, pin);
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  const handleChangeUserPlan = (
+    target: AdminUserItemDto,
+    nextPlan: SubscriptionPlan,
+  ): void => {
+    if (nextPlan === target.subscriptionPlan) return;
+    runAdminMutation(async (pin) => {
+      setBusyId(target.id);
+      try {
+        await updateAdminUser(target.id, { subscriptionPlan: nextPlan }, pin);
         await loadAll();
       } finally {
         setBusyId(null);
@@ -1112,6 +1137,25 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                 </select>
               </div>
               <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-medium text-[var(--fmkal-text-secondary)]">
+                  {t('billing.planColumn')}
+                </label>
+                <select
+                  value={newSubscriptionPlan}
+                  onChange={(e) =>
+                    setNewSubscriptionPlan(e.target.value as SubscriptionPlan)
+                  }
+                  className="rounded-xl px-3 py-2 text-sm bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] text-[var(--fmkal-text-primary)]"
+                >
+                  <option value={SubscriptionPlan.FREE}>Free (₩0)</option>
+                  <option value={SubscriptionPlan.PLUS}>Plus (₩4,900)</option>
+                  <option value={SubscriptionPlan.PRO}>Pro (₩9,900)</option>
+                  <option value={SubscriptionPlan.FAMILY}>
+                    Family (₩19,900)
+                  </option>
+                </select>
+              </div>
+              <div className="flex flex-col gap-1.5">
                 <GlassInput
                   size="sm"
                   type="number"
@@ -1152,6 +1196,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                   <tr className="border-b border-[var(--fmkal-surface-divider)] text-xs uppercase tracking-wider text-[var(--fmkal-text-muted)]">
                     <th className="py-3 px-4">{t('admin.displayName')}</th>
                     <th className="py-3 px-4">{t('admin.role')}</th>
+                    <th className="py-3 px-4">{t('billing.planColumn')}</th>
                     <th className="py-3 px-4">{t('admin.quotaGb')}</th>
                     <th className="py-3 px-4">{t('admin.activeStatus')}</th>
                     <th className="py-3 px-4 text-right">
@@ -1180,6 +1225,39 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                           <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--fmkal-accent-electric-soft)] text-[var(--fmkal-accent-electric)]">
                             {item.role}
                           </span>
+                        </td>
+                        <td className="py-3 px-4">
+                          {isRowSuperAdmin ? (
+                            <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]">
+                              {item.subscriptionPlan}
+                            </span>
+                          ) : (
+                            <select
+                              aria-label={t('billing.planColumn')}
+                              value={item.subscriptionPlan}
+                              disabled={isBusy}
+                              onChange={(e) =>
+                                handleChangeUserPlan(
+                                  item,
+                                  e.target.value as SubscriptionPlan,
+                                )
+                              }
+                              className="rounded-lg px-2 py-1 text-xs bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] text-[var(--fmkal-text-primary)] cursor-pointer"
+                            >
+                              <option value={SubscriptionPlan.FREE}>
+                                Free (₩0)
+                              </option>
+                              <option value={SubscriptionPlan.PLUS}>
+                                Plus (₩4,900)
+                              </option>
+                              <option value={SubscriptionPlan.PRO}>
+                                Pro (₩9,900)
+                              </option>
+                              <option value={SubscriptionPlan.FAMILY}>
+                                Family (₩19,900)
+                              </option>
+                            </select>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-xs text-[var(--fmkal-text-secondary)] whitespace-nowrap">
                           {formatBytes(item.usedBytes)} /{' '}
