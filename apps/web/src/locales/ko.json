@@ -416,6 +416,11 @@
   "admin": {
     "title": "관리자 패널",
     "subtitle": "사용자, 그룹, 스토리지 풀, 감사 로그 및 시스템 설정을 관리하세요.",
+    "versionWeb": "Web",
+    "versionApi": "API",
+    "versionSynced": "최신 및 동기화됨",
+    "versionMismatch": "버전 불일치 (새로고침 / 재배포)",
+    "versionRefresh": "버전 상태 새로고침",
     "usersTab": "사용자",
     "groupsTab": "그룹",
     "storageTab": "스토리지",

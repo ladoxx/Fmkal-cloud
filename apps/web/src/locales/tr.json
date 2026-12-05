@@ -416,6 +416,11 @@
   "admin": {
     "title": "Yönetim Paneli",
     "subtitle": "Kullanıcıları, grupları, depolama havuzlarını, denetim kayıtlarını ve sistem ayarlarını yönetin.",
+    "versionWeb": "Web",
+    "versionApi": "API",
+    "versionSynced": "Güncel & Eşleşiyor",
+    "versionMismatch": "Sürüm Uyumsuz (Yenileyin / Redeploy)",
+    "versionRefresh": "Sürüm durumunu yenile",
     "usersTab": "Kullanıcılar",
     "groupsTab": "Gruplar",
     "storageTab": "Depolama",

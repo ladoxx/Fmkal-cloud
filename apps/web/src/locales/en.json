@@ -416,6 +416,11 @@
   "admin": {
     "title": "Admin Panel",
     "subtitle": "Manage users, groups, storage pools, audit logs, and system settings.",
+    "versionWeb": "Web",
+    "versionApi": "API",
+    "versionSynced": "Up to Date & Synced",
+    "versionMismatch": "Version Mismatch (Refresh / Redeploy)",
+    "versionRefresh": "Refresh version status",
     "usersTab": "Users",
     "groupsTab": "Groups",
     "storageTab": "Storage",

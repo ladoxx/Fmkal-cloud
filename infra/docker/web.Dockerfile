@@ -9,7 +9,7 @@ WORKDIR /app
 
 # Kök ve workspace package.json dosyaları (Windows package-lock.json kopyalanmaz;
 # Linux native optional binary'ler — rollup, tailwind oxide, lightningcss — temiz çözülür)
-COPY package.json tsconfig.base.json ./
+COPY package.json tsconfig.base.json VERSION ./
 COPY packages/shared/package.json ./packages/shared/
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/

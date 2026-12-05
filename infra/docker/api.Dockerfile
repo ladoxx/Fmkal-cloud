@@ -14,7 +14,7 @@ RUN apt-get update \
 
 # Kök ve workspace package.json dosyaları (Windows package-lock.json kopyalanmaz;
 # Linux glibc prebuilt binary'ler — sharp, argon2, prisma — temiz kurulur)
-COPY package.json tsconfig.base.json ./
+COPY package.json tsconfig.base.json VERSION ./
 COPY packages/shared/package.json ./packages/shared/
 COPY apps/api/package.json ./apps/api/
 COPY apps/web/package.json ./apps/web/
@@ -55,6 +55,7 @@ RUN groupadd -g 1001 -r fmkal \
 
 # Derlenmiş çıktı ve üretim bağımlılıklarını kopyala
 COPY --from=builder --chown=fmkal:fmkal /app/package.json ./package.json
+COPY --from=builder --chown=fmkal:fmkal /app/VERSION ./VERSION
 COPY --from=builder --chown=fmkal:fmkal /app/node_modules ./node_modules
 COPY --from=builder --chown=fmkal:fmkal /app/packages/shared/package.json ./packages/shared/package.json
 COPY --from=builder --chown=fmkal:fmkal /app/packages/shared/dist ./packages/shared/dist

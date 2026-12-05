@@ -47,6 +47,7 @@ import type {
   PublicLinkDto,
   SmtpConfigDto,
   StoragePoolInfo,
+  SystemHealthStatus,
 } from '@fmkal/shared';
 import {
   AmbientGlowCard,
@@ -70,6 +71,7 @@ import {
   getDemoStatus,
   getEmailTemplates,
   getSmtpConfig,
+  getSystemHealth,
   listAdminAuditLogs,
   listAdminGroups,
   listAdminPublicLinks,
@@ -208,6 +210,31 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
   const [settings, setSettings] = useState<AdminSystemSettingsDto | null>(null);
   const [v2Overview, setV2Overview] = useState<AdminV2OverviewDto | null>(null);
   const [smtpConfig, setSmtpConfig] = useState<SmtpConfigDto | null>(null);
+  const [systemHealth, setSystemHealth] = useState<SystemHealthStatus | null>(
+    null,
+  );
+  const [checkingVersion, setCheckingVersion] = useState<boolean>(false);
+
+  const webVersion =
+    typeof __FMKAL_APP_VERSION__ === 'string' && __FMKAL_APP_VERSION__.trim()
+      ? __FMKAL_APP_VERSION__.trim()
+      : '2.0.0.0';
+
+  const refreshSystemHealth = useCallback(async () => {
+    setCheckingVersion(true);
+    try {
+      const health = await getSystemHealth();
+      setSystemHealth(health);
+    } catch {
+      // keep previous health state if request fails
+    } finally {
+      setCheckingVersion(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSystemHealth();
+  }, [refreshSystemHealth]);
 
   // Create User form state
   const [newUsername, setNewUsername] = useState<string>('');
@@ -886,6 +913,61 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
             </p>
           </div>
         </div>
+
+        {/* Live Version & Update Sync Badge */}
+        {(() => {
+          const apiVersion = systemHealth?.version ?? null;
+          const isSynced = apiVersion !== null && apiVersion === webVersion;
+          const isMismatch = apiVersion !== null && apiVersion !== webVersion;
+          return (
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl px-3.5 py-2 border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-glass-strong)]">
+              <div className="flex items-center gap-2 text-xs">
+                <span className="font-semibold text-[var(--fmkal-text-primary)]">
+                  {t('admin.versionWeb')}:{' '}
+                  <code className="px-1.5 py-0.5 rounded bg-[var(--fmkal-surface-input)] text-[var(--fmkal-cyber-electric)]">
+                    v{webVersion}
+                  </code>
+                </span>
+                <span className="text-[var(--fmkal-text-muted)]">•</span>
+                <span className="font-semibold text-[var(--fmkal-text-primary)]">
+                  {t('admin.versionApi')}:{' '}
+                  <code className="px-1.5 py-0.5 rounded bg-[var(--fmkal-surface-input)] text-[var(--fmkal-text-primary)]">
+                    {apiVersion ? `v${apiVersion}` : '...'}
+                  </code>
+                </span>
+              </div>
+
+              {isSynced && (
+                <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)] border border-[var(--fmkal-accent-emerald)]/40">
+                  <CheckCircle2 size={12} aria-hidden="true" />
+                  {t('admin.versionSynced')}
+                </span>
+              )}
+
+              {isMismatch && (
+                <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium bg-[var(--fmkal-accent-danger-soft)] text-[var(--fmkal-accent-danger)] border border-[var(--fmkal-accent-danger)]/40">
+                  <AlertTriangle size={12} aria-hidden="true" />
+                  {t('admin.versionMismatch')}
+                </span>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void refreshSystemHealth()}
+                disabled={checkingVersion}
+                title={t('admin.versionRefresh')}
+                aria-label={t('admin.versionRefresh')}
+                className="p-1.5 rounded-lg text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)] hover:bg-[var(--fmkal-surface-pill-hover)] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw
+                  size={13}
+                  className={checkingVersion ? 'animate-spin' : ''}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+          );
+        })()}
       </section>
 
       {/* 6 Glassy Tabs */}

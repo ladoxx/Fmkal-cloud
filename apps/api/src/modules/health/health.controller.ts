@@ -1,8 +1,42 @@
+import * as fs from 'node:fs';
+import * as path from 'node:path';
 import { Controller, Get, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
 import type { ApiResponse, SystemHealthStatus } from '@fmkal/shared';
 import { PrismaService } from '../../prisma/prisma.service';
+
+function resolveAppVersion(): string {
+  const versionCandidates = [
+    path.resolve(process.cwd(), 'VERSION'),
+    path.resolve(process.cwd(), '../../VERSION'),
+  ];
+  for (const candidate of versionCandidates) {
+    try {
+      const content = fs.readFileSync(candidate, 'utf8').trim();
+      if (content) return content;
+    } catch {
+      // try next
+    }
+  }
+  const pkgCandidates = [
+    path.resolve(process.cwd(), 'package.json'),
+    path.resolve(process.cwd(), '../../package.json'),
+  ];
+  for (const candidate of pkgCandidates) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(candidate, 'utf8')) as {
+        version?: string;
+      };
+      if (parsed.version?.trim()) return parsed.version.trim();
+    } catch {
+      // try next
+    }
+  }
+  return '2.0.0.0';
+}
+
+const APP_VERSION = resolveAppVersion();
 
 @Controller('health')
 export class HealthController implements OnModuleDestroy {
@@ -63,7 +97,7 @@ export class HealthController implements OnModuleDestroy {
       data: {
         status,
         service: 'fmkal-cloud-api',
-        version: '0.1.0',
+        version: APP_VERSION,
         initialized,
         database: dbOk ? 'connected' : 'disconnected',
         redis: redisOk ? 'connected' : 'disconnected',

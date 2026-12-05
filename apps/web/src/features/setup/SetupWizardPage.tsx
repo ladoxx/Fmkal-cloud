@@ -264,7 +264,12 @@ export function SetupWizardPage() {
               <Lock size={13} aria-hidden="true" />
               {t('security.securedE2e')}
             </span>
-            <span>{t('brand.cloud')}</span>
+            <span>
+              {t('brand.cloud')} • v
+              {typeof __FMKAL_APP_VERSION__ === 'string'
+                ? __FMKAL_APP_VERSION__
+                : '2.0.0.0'}
+            </span>
           </div>
         }
       >

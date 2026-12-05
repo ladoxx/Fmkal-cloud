@@ -16,6 +16,7 @@ import type {
   PublicLinkDto,
   SmtpConfigDto,
   StoragePoolInfo,
+  SystemHealthStatus,
   TestEmailTemplateRequest,
   UpdateEmailTemplateRequest,
   UpdateMasterApprovalPinRequest,
@@ -319,4 +320,11 @@ export async function deleteAdminV2Share(
       headers: approvalHeaders(masterApprovalPin),
     },
   );
+}
+
+export async function getSystemHealth(): Promise<SystemHealthStatus> {
+  return apiRequest<SystemHealthStatus>('/health', {
+    method: 'GET',
+    skipAuthRefresh: true,
+  });
 }

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
@@ -5,6 +6,26 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+function readAppVersion(): string {
+  try {
+    const v = fs.readFileSync(path.resolve(__dirname, '../../VERSION'), 'utf8').trim();
+    if (v) return v;
+  } catch {
+    // fallback to root package.json
+  }
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf8'),
+    ) as { version?: string };
+    if (pkg.version?.trim()) return pkg.version.trim();
+  } catch {
+    // ignore
+  }
+  return '2.0.0.0';
+}
+
+const APP_VERSION = readAppVersion();
 
 const devHost = process.env.VITE_DEV_HOST?.trim() || '127.0.0.1';
 const allowedHostsEnv = process.env.VITE_ALLOWED_HOSTS?.trim();
@@ -17,6 +38,9 @@ const allowedHosts = allowedHostsEnv
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  define: {
+    __FMKAL_APP_VERSION__: JSON.stringify(APP_VERSION),
+  },
   resolve: {
     alias: {
       '@fmkal/shared': path.resolve(__dirname, '../../packages/shared/src/index.ts'),
