@@ -148,6 +148,7 @@ model User {
   storageDevices     StorageDevice[]
   pendingDeviceOperations PendingDeviceOperation[]
   syncGroups         SyncGroup[]
+  devicePublicShares DevicePublicShare[]
 
   @@index([role])
   @@index([isActive])
@@ -967,6 +968,7 @@ model StorageDevice {
   fileEntries  DeviceFileEntry[]
   pendingDeviceOperations PendingDeviceOperation[]
   syncGroupMembers SyncGroupMember[]
+  devicePublicShares DevicePublicShare[]
 
   @@index([ownerId, status])
   @@index([ownerId, createdAt])
@@ -988,6 +990,7 @@ model DeviceAllowedRoot {
   fileEntries DeviceFileEntry[]
   pendingDeviceOperations PendingDeviceOperation[]
   syncGroupMembers SyncGroupMember[]
+  devicePublicShares DevicePublicShare[]
 
   @@unique([deviceId, localPath])
   @@index([deviceId, isActive])
@@ -1075,4 +1078,27 @@ model SyncGroupMember {
   @@index([syncGroupId])
   @@index([deviceId])
   @@map("sync_group_members")
+}
+
+model DevicePublicShare {
+  id            String    @id @default(uuid())
+  ownerId       String    @map("owner_id")
+  deviceId      String    @map("device_id")
+  rootId        String    @map("root_id")
+  relativePath  String    @map("relative_path")
+  fileName      String    @map("file_name")
+  token         String    @unique
+  passwordHash  String?   @map("password_hash")
+  expiresAt     DateTime? @map("expires_at")
+  maxDownloads  Int?      @map("max_downloads")
+  downloadCount Int       @default(0) @map("download_count")
+  isActive      Boolean   @default(true) @map("is_active")
+  createdAt     DateTime  @default(now()) @map("created_at")
+
+  owner  User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  device StorageDevice     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  root   DeviceAllowedRoot @relation(fields: [rootId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, isActive])
+  @@map("device_public_shares")
 }

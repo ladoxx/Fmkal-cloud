@@ -22,6 +22,7 @@ import {
   type AddDeviceRootRequest,
   type AddSyncMemberRequest,
   type CompleteDevicePairingRequest,
+  type CreateDeviceShareRequest,
   type CreateSyncGroupRequest,
   type DeviceMkdirRequest,
   type DeviceMoveRequest,
@@ -263,4 +264,41 @@ export class AddSyncMemberDto implements AddSyncMemberRequest {
   @IsOptional()
   @IsEnum(SyncDirection)
   direction?: SyncDirection;
+}
+
+export class CreateDeviceShareDto implements CreateDeviceShareRequest {
+  @IsUUID()
+  deviceId!: string;
+
+  @IsUUID()
+  rootId!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1024)
+  relativePath!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  password?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(24 * 365)
+  expiresInHours?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(100_000)
+  maxDownloads?: number;
+}
+
+export class PublicDeviceShareDownloadDto {
+  @IsOptional()
+  @IsString()
+  @MaxLength(128)
+  password?: string;
 }

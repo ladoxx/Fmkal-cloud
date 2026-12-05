@@ -6,6 +6,7 @@ import {
   Check,
   Download,
   ExternalLink,
+  Eye,
   File,
   Folder,
   FolderOpen,
@@ -16,6 +17,7 @@ import {
   Lock,
   RefreshCw,
   Search,
+  Share2,
   Sparkles,
   Trash2,
   Upload,
@@ -40,6 +42,11 @@ import {
 import { isApiError } from '../../lib/apiClient';
 import { useAuth } from '../../stores/authStore';
 import { DeviceFileBrowserModal } from './DeviceFileBrowserModal';
+import {
+  DeviceMediaPreviewModal,
+  isPreviewableDeviceFile,
+} from './DeviceMediaPreviewModal';
+import { DeviceShareModal } from './DeviceShareModal';
 import { PendingOperationsPanel } from './PendingOperationsPanel';
 import {
   deleteFromDeviceRoot,
@@ -164,6 +171,11 @@ export function UnifiedDevicesFilesView({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [browserTarget, setBrowserTarget] =
     useState<BrowserModalTarget | null>(null);
+  const [previewEntry, setPreviewEntry] =
+    useState<UnifiedDeviceEntryDto | null>(null);
+  const [shareEntry, setShareEntry] = useState<UnifiedDeviceEntryDto | null>(
+    null,
+  );
   const [opsRefreshSignal, setOpsRefreshSignal] = useState<number>(0);
 
   const resolveError = useCallback(
@@ -1055,6 +1067,38 @@ export function UnifiedDevicesFilesView({
                                   </>
                                 ) : (
                                   <>
+                                    {!entry.isDir &&
+                                      isOnline &&
+                                      isPreviewableDeviceFile(entry.name) && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setPreviewEntry(entry)}
+                                          title={t('devices.preview.button')}
+                                          aria-label={t('devices.preview.button')}
+                                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)] text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-accent-electric)] hover:border-[var(--fmkal-accent-electric)]/40 transition-colors cursor-pointer"
+                                        >
+                                          <Eye size={13} aria-hidden="true" />
+                                          <span className="hidden xl:inline">
+                                            {t('devices.preview.button')}
+                                          </span>
+                                        </button>
+                                      )}
+
+                                    {!entry.isDir && !isDemo && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setShareEntry(entry)}
+                                        title={t('devices.share.button')}
+                                        aria-label={t('devices.share.button')}
+                                        className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)] text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-accent-emerald)] hover:border-[var(--fmkal-accent-emerald)]/40 transition-colors cursor-pointer"
+                                      >
+                                        <Share2 size={13} aria-hidden="true" />
+                                        <span className="hidden xl:inline">
+                                          {t('devices.share.button')}
+                                        </span>
+                                      </button>
+                                    )}
+
                                     {!entry.isDir && isOnline && (
                                       <button
                                         type="button"
@@ -1151,6 +1195,30 @@ export function UnifiedDevicesFilesView({
             setOpsRefreshSignal((n) => n + 1);
             void loadData(true);
           }}
+        />
+      )}
+
+      {/* Remote Media Preview Lightbox */}
+      {previewEntry && (
+        <DeviceMediaPreviewModal
+          deviceId={previewEntry.deviceId}
+          deviceName={previewEntry.deviceName}
+          rootId={previewEntry.rootId}
+          relativePath={previewEntry.relativePath}
+          fileName={previewEntry.name}
+          onClose={() => setPreviewEntry(null)}
+        />
+      )}
+
+      {/* Remote Device File Share Modal */}
+      {shareEntry && (
+        <DeviceShareModal
+          deviceId={shareEntry.deviceId}
+          deviceName={shareEntry.deviceName}
+          rootId={shareEntry.rootId}
+          relativePath={shareEntry.relativePath}
+          fileName={shareEntry.name}
+          onClose={() => setShareEntry(null)}
         />
       )}
     </div>

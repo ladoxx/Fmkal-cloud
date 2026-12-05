@@ -1633,6 +1633,40 @@ export interface SyncRunResultDto {
   errors: string[];
 }
 
+export interface DevicePublicShareDto {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  rootId: string;
+  rootLabel: string;
+  relativePath: string;
+  fileName: string;
+  token: string;
+  hasPassword: boolean;
+  expiresAt: string | null;
+  maxDownloads: number | null;
+  downloadCount: number;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface CreateDeviceShareRequest {
+  deviceId: string;
+  rootId: string;
+  relativePath: string;
+  password?: string;
+  expiresInHours?: number;
+  maxDownloads?: number;
+}
+
+export interface PublicDeviceShareInfoDto {
+  fileName: string;
+  isOnline: boolean;
+  requiresPassword: boolean;
+  expiresAt: string | null;
+  remainingDownloads: number | null;
+}
+
 export const DEMO_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
 export const DEMO_RESET_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 

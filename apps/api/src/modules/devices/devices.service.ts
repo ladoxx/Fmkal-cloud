@@ -2,6 +2,7 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  GoneException,
   HttpException,
   Injectable,
   Logger,
@@ -25,6 +26,7 @@ import {
   type DeviceAllowedRootDto,
   type DeviceBrowseResponse,
   type DeviceFileEntryDto,
+  type DevicePublicShareDto,
   type E2EDownloadResponse,
   type E2EUploadChunkResponse,
   type E2EUploadInitResponse,
@@ -34,6 +36,7 @@ import {
   type P2PIceConfigResponse,
   type PendingDeviceOperationDto,
   type PlacementPolicy,
+  type PublicDeviceShareInfoDto,
   type StorageDeviceDto,
   type UnifiedDeviceEntryDto,
   type UnifiedFilesResponse,
@@ -45,10 +48,12 @@ import type { PassThrough } from 'stream';
 import { RedisSecurityService } from '../../common/redis-security.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import { CryptoService } from '../security/crypto.service';
 import { AgentGatewayService } from './agent-gateway.service';
 import type {
   AddDeviceRootDto,
   CompleteDevicePairingDto,
+  CreateDeviceShareDto,
   DeviceMkdirDto,
   DeviceMoveDto,
   E2EDownloadDto,
@@ -56,6 +61,7 @@ import type {
   E2EUploadInitDto,
   P2PIceCandidateDto,
   P2POfferDto,
+  PublicDeviceShareDownloadDto,
   UpdateDeviceDto,
   UpdateDeviceRootDto,
 } from './dto/devices.dto';
@@ -70,6 +76,35 @@ export interface DeviceDownloadPayload {
   contentDisposition: string;
   totalBytes?: number;
 }
+
+export interface DeviceStreamPayload {
+  stream: PassThrough;
+  contentType: string;
+  contentDisposition: string;
+  totalBytes?: number;
+}
+
+const SAFE_INLINE_MIME_BY_EXT: Readonly<Record<string, string>> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  flac: 'audio/flac',
+  m4a: 'audio/mp4',
+  pdf: 'application/pdf',
+  txt: 'text/plain; charset=utf-8',
+  md: 'text/markdown; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+};
+
+const PUBLIC_SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
 
 const PAIRING_CODE_TTL_SEC = 300;
 const PAIRING_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -110,6 +145,13 @@ type PendingOperationWithMeta = Prisma.PendingDeviceOperationGetPayload<{
   };
 }>;
 
+type DevicePublicShareWithMeta = Prisma.DevicePublicShareGetPayload<{
+  include: {
+    device: { select: { name: true } };
+    root: { select: { label: true } };
+  };
+}>;
+
 @Injectable()
 export class DevicesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DevicesService.name);
@@ -123,6 +165,7 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     private readonly redisSecurity: RedisSecurityService,
     private readonly configService: ConfigService,
     private readonly agentGateway: AgentGatewayService,
+    private readonly crypto: CryptoService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -885,6 +928,7 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     const normalizedPath = this.normalizeRelativePath(dto.path, {
       allowEmpty: false,
     });
+    this.assertNotInternalPath(normalizedPath);
 
     const segments = normalizedPath.split('/');
     const name = segments[segments.length - 1] ?? normalizedPath;
@@ -1485,6 +1529,286 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
+  async streamFromRoot(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    rootId: string,
+    rawPath?: string,
+  ): Promise<DeviceStreamPayload> {
+    const { device, root } = await this.findOwnedDeviceAndActiveRoot(
+      currentUser.sub,
+      deviceId,
+      rootId,
+      { requireNotRevoked: true },
+    );
+
+    if (!this.agentGateway.isDeviceConnected(device.id)) {
+      throw new ServiceUnavailableException({
+        code: 'DEVICE_OFFLINE',
+        messageKey: 'devices.errors.deviceOffline',
+      });
+    }
+
+    const normalizedPath = this.normalizeRelativePath(rawPath, {
+      allowEmpty: false,
+    });
+    this.assertNotInternalPath(normalizedPath);
+
+    const segments = normalizedPath.split('/');
+    const fileName = segments[segments.length - 1] ?? 'file';
+    const safeMime = this.detectSafeInlineMimeType(fileName);
+
+    const { stream, totalBytes } = await this.agentGateway.openReadStream(
+      device.id,
+      root.id,
+      normalizedPath,
+    );
+
+    if (safeMime) {
+      return {
+        stream,
+        contentType: safeMime,
+        contentDisposition: this.buildContentDisposition(fileName, 'inline'),
+        totalBytes,
+      };
+    }
+
+    return {
+      stream,
+      contentType: 'application/octet-stream',
+      contentDisposition: this.buildContentDisposition(fileName, 'attachment'),
+      totalBytes,
+    };
+  }
+
+  async listDeviceShares(
+    currentUser: AuthenticatedUser,
+  ): Promise<DevicePublicShareDto[]> {
+    const shares = await this.prisma.devicePublicShare.findMany({
+      where: { ownerId: currentUser.sub },
+      include: {
+        device: { select: { name: true } },
+        root: { select: { label: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 200,
+    });
+
+    return shares.map((share) => this.toDeviceShareDto(share));
+  }
+
+  async createDeviceShare(
+    currentUser: AuthenticatedUser,
+    dto: CreateDeviceShareDto,
+    meta: DeviceRequestMeta,
+  ): Promise<DevicePublicShareDto> {
+    this.assertNotDemo(currentUser);
+    const { device, root } = await this.findOwnedDeviceAndActiveRoot(
+      currentUser.sub,
+      dto.deviceId,
+      dto.rootId,
+      { requireNotRevoked: true },
+    );
+
+    const normalizedPath = this.normalizeRelativePath(dto.relativePath, {
+      allowEmpty: false,
+    });
+    this.assertNotInternalPath(normalizedPath);
+
+    const segments = normalizedPath.split('/');
+    const fileName = segments[segments.length - 1] ?? 'download';
+
+    const rawPassword = dto.password?.trim() ?? '';
+    const passwordHash = rawPassword
+      ? await this.crypto.hashSecret(rawPassword)
+      : null;
+
+    const expiresAt =
+      dto.expiresInHours !== undefined
+        ? new Date(Date.now() + dto.expiresInHours * 3_600_000)
+        : null;
+
+    const token = randomBytes(24).toString('base64url');
+
+    const created = await this.prisma.devicePublicShare.create({
+      data: {
+        ownerId: currentUser.sub,
+        deviceId: device.id,
+        rootId: root.id,
+        relativePath: normalizedPath,
+        fileName,
+        token,
+        passwordHash,
+        expiresAt,
+        maxDownloads: dto.maxDownloads ?? null,
+      },
+      include: {
+        device: { select: { name: true } },
+        root: { select: { label: true } },
+      },
+    });
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorId: currentUser.sub,
+        action: 'DEVICE_SHARE_CREATED',
+        targetType: 'DevicePublicShare',
+        targetId: created.id,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        metadata: {
+          deviceId: device.id,
+          rootId: root.id,
+          fileName: created.fileName,
+          hasPassword: Boolean(passwordHash),
+          expiresAt: expiresAt ? expiresAt.toISOString() : null,
+          maxDownloads: created.maxDownloads,
+        },
+      },
+    });
+
+    return this.toDeviceShareDto(created);
+  }
+
+  async deleteDeviceShare(
+    currentUser: AuthenticatedUser,
+    shareId: string,
+    meta: DeviceRequestMeta,
+  ): Promise<{ deleted: boolean; shareId: string }> {
+    const existing = await this.prisma.devicePublicShare.findFirst({
+      where: { id: shareId, ownerId: currentUser.sub },
+      select: {
+        id: true,
+        deviceId: true,
+        rootId: true,
+        fileName: true,
+      },
+    });
+
+    if (!existing) {
+      throw new NotFoundException({
+        code: 'DEVICE_SHARE_NOT_FOUND',
+        messageKey: 'devices.errors.shareNotFound',
+      });
+    }
+
+    await this.prisma.devicePublicShare.delete({
+      where: { id: existing.id },
+    });
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorId: currentUser.sub,
+        action: 'DEVICE_SHARE_REVOKED',
+        targetType: 'DevicePublicShare',
+        targetId: existing.id,
+        ipAddress: meta.ipAddress,
+        userAgent: meta.userAgent,
+        metadata: {
+          deviceId: existing.deviceId,
+          rootId: existing.rootId,
+          fileName: existing.fileName,
+        },
+      },
+    });
+
+    return { deleted: true, shareId: existing.id };
+  }
+
+  async getPublicDeviceShareInfo(
+    rawToken: string,
+  ): Promise<PublicDeviceShareInfoDto> {
+    const share = await this.findValidPublicShareOrThrow(rawToken);
+    return {
+      fileName: share.fileName,
+      isOnline: this.agentGateway.isDeviceConnected(share.device.id),
+      requiresPassword: share.passwordHash !== null,
+      expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
+      remainingDownloads:
+        share.maxDownloads !== null
+          ? Math.max(0, share.maxDownloads - share.downloadCount)
+          : null,
+    };
+  }
+
+  async downloadPublicDeviceShare(
+    rawToken: string,
+    dto?: PublicDeviceShareDownloadDto,
+  ): Promise<DeviceDownloadPayload> {
+    const share = await this.findValidPublicShareOrThrow(rawToken);
+    this.assertNotInternalPath(share.relativePath);
+
+    if (share.passwordHash !== null) {
+      const providedPassword = dto?.password ?? '';
+      const valid = await this.crypto.verifySecret(
+        share.passwordHash,
+        providedPassword,
+      );
+      if (!valid) {
+        throw new UnauthorizedException({
+          code: 'INVALID_SHARE_PASSWORD',
+          messageKey: 'devices.errors.invalidSharePassword',
+        });
+      }
+    }
+
+    if (!this.agentGateway.isDeviceConnected(share.device.id)) {
+      throw new ServiceUnavailableException({
+        code: 'DEVICE_OFFLINE',
+        messageKey: 'devices.errors.deviceOffline',
+      });
+    }
+
+    const now = new Date();
+    const updated = await this.prisma.devicePublicShare.updateMany({
+      where: {
+        id: share.id,
+        isActive: true,
+        AND: [
+          { OR: [{ expiresAt: null }, { expiresAt: { gt: now } }] },
+          ...(share.maxDownloads !== null
+            ? [{ downloadCount: { lt: share.maxDownloads } }]
+            : []),
+        ],
+      },
+      data: {
+        downloadCount: { increment: 1 },
+      },
+    });
+
+    if (updated.count === 0) {
+      throw new GoneException({
+        code: 'DEVICE_SHARE_EXPIRED',
+        messageKey: 'devices.errors.shareExpired',
+      });
+    }
+
+    try {
+      const { stream, totalBytes } = await this.agentGateway.openReadStream(
+        share.device.id,
+        share.root.id,
+        share.relativePath,
+      );
+
+      return {
+        stream,
+        contentDisposition: this.buildContentDisposition(
+          share.fileName,
+          'attachment',
+        ),
+        totalBytes,
+      };
+    } catch (err) {
+      await this.prisma.devicePublicShare
+        .updateMany({
+          where: { id: share.id, downloadCount: { gt: 0 } },
+          data: { downloadCount: { decrement: 1 } },
+        })
+        .catch(() => undefined);
+      throw err;
+    }
+  }
+
   async uploadToRoot(
     currentUser: AuthenticatedUser,
     deviceId: string,
@@ -1575,6 +1899,7 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     const normalizedPath = this.normalizeRelativePath(dto.path, {
       allowEmpty: false,
     });
+    this.assertNotInternalPath(normalizedPath);
 
     const result = await this.agentGateway.requestE2ERead(
       device.id,
@@ -2362,7 +2687,10 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     return baseName;
   }
 
-  private buildContentDisposition(fileName: string): string {
+  private buildContentDisposition(
+    fileName: string,
+    disposition: 'attachment' | 'inline' = 'attachment',
+  ): string {
     const asciiFallback =
       fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') ||
       'download';
@@ -2370,7 +2698,114 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       /['()*]/g,
       (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
     );
-    return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+    return `${disposition}; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+  }
+
+  private assertNotInternalPath(normalizedPath: string): void {
+    const segments = normalizedPath.split('/');
+    const hasBlockedSegment = segments.some((seg) => {
+      const lower = seg.toLowerCase();
+      return lower === '.vault' || lower.startsWith('.fmkal.tmp.');
+    });
+    if (hasBlockedSegment) {
+      throw new BadRequestException({
+        code: 'INVALID_PATH',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+  }
+
+  private detectSafeInlineMimeType(fileName: string): string | null {
+    const lastDot = fileName.lastIndexOf('.');
+    if (lastDot <= 0 || lastDot === fileName.length - 1) {
+      return null;
+    }
+    const ext = fileName.slice(lastDot + 1).toLowerCase();
+    return SAFE_INLINE_MIME_BY_EXT[ext] ?? null;
+  }
+
+  private async findValidPublicShareOrThrow(rawToken: string) {
+    const token = rawToken?.trim() ?? '';
+    if (!PUBLIC_SHARE_TOKEN_RE.test(token)) {
+      throw new NotFoundException({
+        code: 'DEVICE_SHARE_NOT_FOUND',
+        messageKey: 'devices.errors.shareNotFound',
+      });
+    }
+
+    const share = await this.prisma.devicePublicShare.findUnique({
+      where: { token },
+      include: {
+        device: {
+          select: {
+            id: true,
+            status: true,
+            revokedAt: true,
+          },
+        },
+        root: {
+          select: {
+            id: true,
+            isActive: true,
+          },
+        },
+      },
+    });
+
+    if (
+      !share ||
+      !share.isActive ||
+      !share.device ||
+      share.device.status === DeviceStatus.REVOKED ||
+      share.device.revokedAt !== null ||
+      !share.root ||
+      !share.root.isActive
+    ) {
+      throw new NotFoundException({
+        code: 'DEVICE_SHARE_NOT_FOUND',
+        messageKey: 'devices.errors.shareNotFound',
+      });
+    }
+
+    if (share.expiresAt !== null && share.expiresAt.getTime() <= Date.now()) {
+      throw new GoneException({
+        code: 'DEVICE_SHARE_EXPIRED',
+        messageKey: 'devices.errors.shareExpired',
+      });
+    }
+
+    if (
+      share.maxDownloads !== null &&
+      share.downloadCount >= share.maxDownloads
+    ) {
+      throw new GoneException({
+        code: 'DEVICE_SHARE_LIMIT_REACHED',
+        messageKey: 'devices.errors.shareLimitReached',
+      });
+    }
+
+    return share;
+  }
+
+  private toDeviceShareDto(
+    share: DevicePublicShareWithMeta,
+  ): DevicePublicShareDto {
+    return {
+      id: share.id,
+      deviceId: share.deviceId,
+      deviceName: share.device.name,
+      rootId: share.rootId,
+      rootLabel: share.root.label,
+      relativePath: share.relativePath,
+      fileName: share.fileName,
+      token: share.token,
+      hasPassword: share.passwordHash !== null,
+      expiresAt: share.expiresAt ? share.expiresAt.toISOString() : null,
+      maxDownloads: share.maxDownloads,
+      downloadCount: share.downloadCount,
+      isActive: share.isActive,
+      createdAt: share.createdAt.toISOString(),
+    };
   }
 
   private async queuePendingOperation(input: {

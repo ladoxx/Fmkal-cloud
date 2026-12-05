@@ -26,6 +26,7 @@ import type {
   CreatePairingCodeResponse,
   DeviceBrowseResponse,
   DeviceFileEntryDto,
+  DevicePublicShareDto,
   E2EDownloadResponse,
   E2EUploadChunkResponse,
   E2EUploadInitResponse,
@@ -33,6 +34,7 @@ import type {
   P2PDeviceStatusDto,
   P2PIceConfigResponse,
   PendingDeviceOperationDto,
+  PublicDeviceShareInfoDto,
   StorageDeviceDto,
   SyncGroupDto,
   SyncRunResultDto,
@@ -51,6 +53,7 @@ import {
   AddDeviceRootDto,
   AddSyncMemberDto,
   CompleteDevicePairingDto,
+  CreateDeviceShareDto,
   CreateSyncGroupDto,
   DeviceMkdirDto,
   DeviceMoveDto,
@@ -59,6 +62,7 @@ import {
   E2EUploadInitDto,
   P2PIceCandidateDto,
   P2POfferDto,
+  PublicDeviceShareDownloadDto,
   UpdateDeviceDto,
   UpdateDeviceRootDto,
 } from './dto/devices.dto';
@@ -329,6 +333,95 @@ export class DevicesController {
       data,
       timestamp: new Date().toISOString(),
     };
+  }
+
+  @Get('shares')
+  @UseGuards(JwtAuthGuard)
+  async listDeviceShares(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<ApiResponse<DevicePublicShareDto[]>> {
+    const data = await this.devicesService.listDeviceShares(user);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('shares')
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { ttl: 60_000, limit: 15 } })
+  async createDeviceShare(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreateDeviceShareDto,
+    @Req() req: Request,
+  ): Promise<ApiResponse<DevicePublicShareDto>> {
+    const data = await this.devicesService.createDeviceShare(
+      user,
+      dto,
+      extractRequestMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Delete('shares/:shareId')
+  @UseGuards(JwtAuthGuard)
+  async deleteDeviceShare(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('shareId', new ParseUUIDPipe()) shareId: string,
+    @Req() req: Request,
+  ): Promise<ApiResponse<{ deleted: boolean; shareId: string }>> {
+    const data = await this.devicesService.deleteDeviceShare(
+      user,
+      shareId,
+      extractRequestMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Get('public/:token')
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  async getPublicDeviceShareInfo(
+    @Param('token') token: string,
+  ): Promise<ApiResponse<PublicDeviceShareInfoDto>> {
+    const data = await this.devicesService.getPublicDeviceShareInfo(token);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('public/:token/download')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { ttl: 60_000, limit: 15 } })
+  async downloadPublicDeviceShare(
+    @Param('token') token: string,
+    @Body() dto: PublicDeviceShareDownloadDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const payload = await this.devicesService.downloadPublicDeviceShare(
+      token,
+      dto,
+    );
+
+    res.setHeader('Content-Disposition', payload.contentDisposition);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (payload.totalBytes !== undefined) {
+      res.setHeader('Content-Length', String(payload.totalBytes));
+    }
+
+    return new StreamableFile(payload.stream);
   }
 
   @Patch(':id')
@@ -622,6 +715,33 @@ export class DevicesController {
       data,
       timestamp: new Date().toISOString(),
     };
+  }
+
+  @Get(':id/roots/:rootId/stream')
+  @UseGuards(JwtAuthGuard)
+  async streamFromRoot(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Param('rootId', new ParseUUIDPipe()) rootId: string,
+    @Query('path') path: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const payload = await this.devicesService.streamFromRoot(
+      user,
+      deviceId,
+      rootId,
+      path,
+    );
+
+    res.setHeader('Content-Type', payload.contentType);
+    res.setHeader('Content-Disposition', payload.contentDisposition);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (payload.totalBytes !== undefined) {
+      res.setHeader('Content-Length', String(payload.totalBytes));
+    }
+
+    return new StreamableFile(payload.stream);
   }
 
   @Get(':id/roots/:rootId/download')

@@ -2,6 +2,7 @@ import type {
   AddDeviceRootRequest,
   AddSyncMemberRequest,
   ApiResponse,
+  CreateDeviceShareRequest,
   CreatePairingCodeResponse,
   CreateSyncGroupRequest,
   DeviceBrowseResponse,
@@ -9,6 +10,7 @@ import type {
   DeviceMkdirRequest,
   DeviceMoveRequest,
   DeviceOpStatus,
+  DevicePublicShareDto,
   P2PAnswerResponse,
   P2PDeviceStatusDto,
   P2PIceCandidateRequest,
@@ -16,6 +18,7 @@ import type {
   P2POfferRequest,
   PendingDeviceOperationDto,
   PlacementPolicy,
+  PublicDeviceShareInfoDto,
   StorageDeviceDto,
   SyncGroupDto,
   SyncRunResultDto,
@@ -673,4 +676,252 @@ export function runSyncGroup(groupId: string): Promise<SyncRunResultDto> {
       method: 'POST',
     },
   );
+}
+
+export interface DevicePreviewBlobResult {
+  readonly blobUrl: string;
+  readonly mimeType: string;
+  readonly textContent?: string;
+}
+
+export interface DeleteDeviceShareResponse {
+  readonly deleted: boolean;
+  readonly shareId: string;
+}
+
+const PREVIEW_EXTENSION_MIME_MAP: Readonly<Record<string, string>> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  webm: 'video/webm',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  flac: 'audio/flac',
+  m4a: 'audio/mp4',
+  pdf: 'application/pdf',
+  txt: 'text/plain; charset=utf-8',
+  md: 'text/markdown; charset=utf-8',
+  json: 'application/json; charset=utf-8',
+};
+
+const TEXT_PREVIEW_EXTENSIONS = new Set(['txt', 'md', 'json']);
+
+function getPathExtension(filePath: string): string {
+  const clean = filePath.trim().replace(/\\/g, '/');
+  const fileName = clean.slice(clean.lastIndexOf('/') + 1);
+  const dotIdx = fileName.lastIndexOf('.');
+  if (dotIdx <= 0 || dotIdx === fileName.length - 1) {
+    return '';
+  }
+  return fileName.slice(dotIdx + 1).toLowerCase();
+}
+
+function inferMimeTypeFromPath(filePath: string): string {
+  const ext = getPathExtension(filePath);
+  return PREVIEW_EXTENSION_MIME_MAP[ext] ?? 'application/octet-stream';
+}
+
+function isTextPreviewFile(filePath: string, mimeType: string): boolean {
+  const ext = getPathExtension(filePath);
+  if (TEXT_PREVIEW_EXTENSIONS.has(ext)) {
+    return true;
+  }
+  const normalized = mimeType.toLowerCase();
+  return normalized.startsWith('text/') || normalized.startsWith('application/json');
+}
+
+export async function fetchDevicePreviewBlob(
+  deviceId: string,
+  rootId: string,
+  path: string,
+): Promise<DevicePreviewBlobResult> {
+  if (await isBrowserE2ESupported()) {
+    try {
+      const e2eResult = await e2eDownloadFile(deviceId, rootId, path);
+      const mimeType = e2eResult.blob.type || inferMimeTypeFromPath(path);
+      const typedBlob = e2eResult.blob.type
+        ? e2eResult.blob
+        : new Blob([e2eResult.blob], { type: mimeType });
+      const textContent = isTextPreviewFile(path, mimeType)
+        ? await typedBlob.text()
+        : undefined;
+      const blobUrl = URL.createObjectURL(typedBlob);
+      return {
+        blobUrl,
+        mimeType,
+        ...(textContent !== undefined ? { textContent } : {}),
+      };
+    } catch (error) {
+      if (isApiError(error) && (error.status === 403 || error.status === 404)) {
+        throw error;
+      }
+      // Fall back cleanly to authenticated /stream endpoint (e.g. >50 MiB, 413, WebCrypto unsupported)
+    }
+  }
+
+  const url = `${API_BASE_PREFIX}${buildRootBasePath(deviceId, rootId)}/stream?path=${encodeURIComponent(path)}`;
+
+  const doFetch = async (token: string | null): Promise<Response> => {
+    const headers: Record<string, string> = {};
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+    return fetch(url, {
+      method: 'GET',
+      credentials: 'include',
+      headers,
+    });
+  };
+
+  let response: Response;
+  try {
+    response = await doFetch(getAccessToken());
+  } catch {
+    throw new ApiError({
+      status: 0,
+      code: 'NETWORK_ERROR',
+      messageKey: 'common.errorGeneric',
+    });
+  }
+
+  if (response.status === 401) {
+    const refreshed = await refreshAccessToken();
+    if (refreshed?.accessToken) {
+      try {
+        response = await doFetch(refreshed.accessToken);
+      } catch {
+        throw new ApiError({
+          status: 0,
+          code: 'NETWORK_ERROR',
+          messageKey: 'common.errorGeneric',
+        });
+      }
+    }
+  }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+
+  const rawBlob = await response.blob();
+  const headerMime =
+    response.headers.get('content-type')?.split(';')[0]?.trim() ?? '';
+  const mimeType =
+    rawBlob.type || headerMime || inferMimeTypeFromPath(path);
+  const typedBlob = rawBlob.type
+    ? rawBlob
+    : new Blob([rawBlob], { type: mimeType });
+  const textContent = isTextPreviewFile(path, mimeType)
+    ? await typedBlob.text()
+    : undefined;
+  const blobUrl = URL.createObjectURL(typedBlob);
+
+  return {
+    blobUrl,
+    mimeType,
+    ...(textContent !== undefined ? { textContent } : {}),
+  };
+}
+
+export function listDeviceShares(): Promise<DevicePublicShareDto[]> {
+  return apiRequest<DevicePublicShareDto[]>('/devices/shares');
+}
+
+export function createDeviceShare(
+  body: CreateDeviceShareRequest,
+): Promise<DevicePublicShareDto> {
+  return apiRequest<DevicePublicShareDto>('/devices/shares', {
+    method: 'POST',
+    body,
+  });
+}
+
+export function deleteDeviceShare(
+  shareId: string,
+): Promise<DeleteDeviceShareResponse> {
+  return apiRequest<DeleteDeviceShareResponse>(
+    `/devices/shares/${encodeURIComponent(shareId)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+export async function getPublicDeviceShareInfo(
+  token: string,
+): Promise<PublicDeviceShareInfoDto> {
+  const url = `${API_BASE_PREFIX}/devices/public/${encodeURIComponent(token)}`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+      },
+    });
+  } catch {
+    throw new ApiError({
+      status: 0,
+      code: 'NETWORK_ERROR',
+      messageKey: 'common.errorGeneric',
+    });
+  }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+
+  let payload: ApiResponse<PublicDeviceShareInfoDto> | null = null;
+  try {
+    payload = (await response.json()) as ApiResponse<PublicDeviceShareInfoDto>;
+  } catch {
+    payload = null;
+  }
+
+  if (!payload || !payload.success || !payload.data) {
+    throw new ApiError({
+      status: response.status,
+      code: payload?.error?.code ?? `HTTP_${response.status}`,
+      messageKey: payload?.error?.messageKey ?? 'common.errorGeneric',
+      details: payload?.error?.details,
+    });
+  }
+
+  return payload.data;
+}
+
+export async function downloadPublicDeviceShare(
+  token: string,
+  fileName: string,
+  password?: string,
+): Promise<void> {
+  const url = `${API_BASE_PREFIX}/devices/public/${encodeURIComponent(token)}/download`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(password ? { password } : {}),
+    });
+  } catch {
+    throw new ApiError({
+      status: 0,
+      code: 'NETWORK_ERROR',
+      messageKey: 'common.errorGeneric',
+    });
+  }
+
+  if (!response.ok) {
+    throw await parseErrorResponse(response);
+  }
+
+  const blob = await response.blob();
+  triggerBlobDownload(blob, fileName || 'download');
 }

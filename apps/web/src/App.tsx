@@ -50,6 +50,7 @@ import { CommandSearchModal } from './features/search/CommandSearchModal';
 import { NotificationPopover } from './features/notifications/NotificationPopover';
 import { SharingCenterPage } from './features/sharing/SharingCenterPage';
 import { PublicSharePage } from './features/sharing/PublicSharePage';
+import { PublicDeviceSharePage } from './features/devices/PublicDeviceSharePage';
 import { PhotosPage } from './features/photos/PhotosPage';
 import { revokeCachedThumbnails } from './features/photos/photosApi';
 import { clearFileThumbCache } from './features/files/FileManagerPage';
@@ -163,6 +164,10 @@ export function App() {
   const [publicToken, setPublicToken] = useState<string | null>(() =>
     parsePublicShareToken(window.location.hash),
   );
+  const [deviceShareToken] = useState<string | null>(() => {
+    const token = new URLSearchParams(window.location.search).get('deviceShare');
+    return token && token.trim().length > 0 ? token.trim() : null;
+  });
   const [route, setRoute] = useState<RouteState>(() =>
     parseHashRoute(window.location.hash),
   );
@@ -256,6 +261,11 @@ export function App() {
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
   }, [mobileMenuOpen]);
+
+  // Public Remote Device Share links work without authentication
+  if (deviceShareToken) {
+    return <PublicDeviceSharePage token={deviceShareToken} />;
+  }
 
   // Public Share / File Drop links work without authentication
   if (publicToken) {

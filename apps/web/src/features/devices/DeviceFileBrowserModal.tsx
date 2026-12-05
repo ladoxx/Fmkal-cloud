@@ -8,6 +8,7 @@ import {
   Check,
   ChevronRight,
   Download,
+  Eye,
   File,
   Folder,
   FolderOpen,
@@ -17,6 +18,7 @@ import {
   Lock,
   Pencil,
   RefreshCw,
+  Share2,
   ShieldCheck,
   Trash2,
   Upload,
@@ -44,6 +46,11 @@ import {
   moveInDeviceRoot,
   uploadToDeviceRoot,
 } from './devicesApi';
+import {
+  DeviceMediaPreviewModal,
+  isPreviewableDeviceFile,
+} from './DeviceMediaPreviewModal';
+import { DeviceShareModal } from './DeviceShareModal';
 
 export interface DeviceFileBrowserModalProps {
   readonly device: StorageDeviceDto;
@@ -167,6 +174,12 @@ export function DeviceFileBrowserModal({
   // Download tracking
   const [downloadingPath, setDownloadingPath] = useState<string | null>(null);
 
+  // Media preview & public share modals
+  const [previewEntry, setPreviewEntry] = useState<DeviceFileEntryDto | null>(
+    null,
+  );
+  const [shareEntry, setShareEntry] = useState<DeviceFileEntryDto | null>(null);
+
   // Background P2P / E2E status
   const [p2pStatus, setP2pStatus] = useState<P2PDeviceStatusDto | null>(null);
 
@@ -235,6 +248,9 @@ export function DeviceFileBrowserModal({
 
   // Escape key closes active inline edit first, otherwise closes modal
   useEffect(() => {
+    if (previewEntry || shareEntry) {
+      return;
+    }
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== 'Escape') {
         return;
@@ -263,7 +279,15 @@ export function DeviceFileBrowserModal({
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [renamingPath, confirmDeletePath, newFolderOpen, uploadProgress, onClose]);
+  }, [
+    previewEntry,
+    shareEntry,
+    renamingPath,
+    confirmDeletePath,
+    newFolderOpen,
+    uploadProgress,
+    onClose,
+  ]);
 
   const effectiveIsOnline = browseData
     ? browseData.isOnline
@@ -1101,6 +1125,32 @@ export function DeviceFileBrowserModal({
                               </div>
                             ) : (
                               <div className="inline-flex items-center justify-end gap-1">
+                                {!entry.isDir &&
+                                  effectiveIsOnline &&
+                                  isPreviewableDeviceFile(entry.name) && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setPreviewEntry(entry)}
+                                      title={t('devices.preview.button')}
+                                      aria-label={t('devices.preview.button')}
+                                      className="p-1.5 rounded-lg border border-transparent text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-accent-electric)] hover:bg-[var(--fmkal-accent-electric-soft)] hover:border-[var(--fmkal-accent-electric)]/30 transition-colors cursor-pointer"
+                                    >
+                                      <Eye size={14} aria-hidden="true" />
+                                    </button>
+                                  )}
+
+                                {!entry.isDir && !isDemo && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setShareEntry(entry)}
+                                    title={t('devices.share.button')}
+                                    aria-label={t('devices.share.button')}
+                                    className="p-1.5 rounded-lg border border-transparent text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-accent-emerald)] hover:bg-[var(--fmkal-accent-emerald-soft)] hover:border-[var(--fmkal-accent-emerald)]/30 transition-colors cursor-pointer"
+                                  >
+                                    <Share2 size={14} aria-hidden="true" />
+                                  </button>
+                                )}
+
                                 {!entry.isDir && (
                                   <button
                                     type="button"
@@ -1183,6 +1233,28 @@ export function DeviceFileBrowserModal({
           </span>
         </footer>
       </div>
+
+      {previewEntry && (
+        <DeviceMediaPreviewModal
+          deviceId={device.id}
+          deviceName={device.name}
+          rootId={root.id}
+          relativePath={previewEntry.relativePath}
+          fileName={previewEntry.name}
+          onClose={() => setPreviewEntry(null)}
+        />
+      )}
+
+      {shareEntry && (
+        <DeviceShareModal
+          deviceId={device.id}
+          deviceName={device.name}
+          rootId={root.id}
+          relativePath={shareEntry.relativePath}
+          fileName={shareEntry.name}
+          onClose={() => setShareEntry(null)}
+        />
+      )}
     </div>,
     document.body,
   );
