@@ -82,13 +82,18 @@ export async function pickAndSaveBrowserFolder(): Promise<SavedBrowserFolder | n
     addedAt: new Date().toISOString(),
     handle,
   };
-  const db = await openDb();
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put(record);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error ?? new Error('IndexedDB write failed'));
-  });
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () =>
+        reject(tx.error ?? new Error('IndexedDB write failed'));
+    });
+  } catch {
+    // Incognito / restricted IndexedDB: still keep folder usable for current session
+  }
   return record;
 }
 

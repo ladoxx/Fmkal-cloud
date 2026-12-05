@@ -165,13 +165,24 @@ export function BrowserFoldersPanel() {
     try {
       const added = await pickAndSaveBrowserFolder();
       if (added) {
-        await loadFolders();
+        setFolders((prev) => [
+          added,
+          ...prev.filter((f) => f.id !== added.id),
+        ]);
+        await loadFolders().catch(() => undefined);
       }
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return;
       }
-      fallbackDirInputRef.current?.click();
+      if (err instanceof DOMException && err.name === 'SecurityError') {
+        setError(
+          'Tarayıcı güvenlik gereği Masaüstü/İndirilenler/C:\\ gibi sistem klasörlerine doğrudan izin vermez. İçinde yeni bir alt klasör (ör. FMKAL) oluşturup onu seçin.',
+        );
+        return;
+      }
+      const detail = err instanceof Error ? err.message : String(err);
+      setError(`${t('devices.browserFolder.readError')} (${detail})`);
     } finally {
       setBusy(false);
     }
