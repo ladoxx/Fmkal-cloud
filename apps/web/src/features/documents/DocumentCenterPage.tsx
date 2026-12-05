@@ -38,6 +38,7 @@ import {
 import type { CyberGlassModalState } from '../../design-system';
 import { isApiError } from '../../lib/apiClient';
 import { useAuth } from '../../stores/authStore';
+import { DeviceMediaStrip } from '../devices/DeviceMediaStrip';
 import { fetchFileBlob, listDirectory } from '../files/filesApi';
 import {
   createSmartRule,
@@ -537,6 +538,8 @@ export function DocumentCenterPage() {
           </GlassButton>
         )}
       </section>
+
+      <DeviceMediaStrip kind="documents" />
 
       {/* Tabs & Filters */}
       <AmbientGlowCard glow="teal" glowIntensity="subtle" padding="sm">

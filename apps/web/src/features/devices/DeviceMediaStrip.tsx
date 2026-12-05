@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   BookOpen,
   ChevronDown,
   ChevronUp,
   Download,
+  FileText,
   Film,
   FolderOpen,
   Image as ImageIcon,
@@ -23,7 +24,7 @@ import { useAuth } from '../../stores/authStore';
 import {
   ensureFolderPermission,
   listSavedBrowserFolders,
-  scanBrowserFolderPhotos,
+  scanBrowserFolderByExtensions,
   type LocalBrowserPhotoItem,
   type SavedBrowserFolder,
 } from './browserFolderStorage';
@@ -33,25 +34,58 @@ import {
 } from './DeviceMediaPreviewModal';
 import { downloadFromDeviceRoot, listUnifiedDeviceFiles } from './devicesApi';
 
-export type DeviceMediaStripKind = 'photos' | 'video' | 'music' | 'ebooks';
+export type DeviceMediaStripKind =
+  | 'photos'
+  | 'video'
+  | 'music'
+  | 'ebooks'
+  | 'documents';
 
 export interface DeviceMediaStripProps {
   readonly kind: DeviceMediaStripKind;
 }
 
 const KIND_EXTENSIONS: Readonly<Record<DeviceMediaStripKind, ReadonlySet<string>>> = {
-  photos: new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif']),
-  video: new Set(['mp4', 'webm', 'mkv', 'mov']),
-  music: new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a']),
+  photos: new Set(['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'bmp', 'svg']),
+  video: new Set(['mp4', 'webm', 'mkv', 'mov', 'avi', 'm4v']),
+  music: new Set(['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac']),
   ebooks: new Set(['pdf', 'epub']),
+  documents: new Set([
+    'pdf',
+    'txt',
+    'md',
+    'doc',
+    'docx',
+    'xls',
+    'xlsx',
+    'ppt',
+    'pptx',
+    'csv',
+    'json',
+    'rtf',
+    'odt',
+  ]),
 };
+
+const TEXT_PREVIEW_EXTS = new Set(['txt', 'md', 'csv', 'json', 'log']);
 
 const KIND_GLOW: Readonly<Record<DeviceMediaStripKind, AmbientGlowVariant>> = {
   photos: 'purple',
   video: 'crimson',
   music: 'emerald',
   ebooks: 'teal',
+  documents: 'blue',
 };
+
+const LOCAL_SECTION_TITLE: Readonly<Record<DeviceMediaStripKind, string>> = {
+  photos: 'Bağlı PC Klasörü Fotoğrafları (Bu Cihaz)',
+  video: 'Bağlı PC Klasörü Videoları (Bu Cihaz)',
+  music: 'Bağlı PC Klasörü Müzikleri (Bu Cihaz)',
+  ebooks: 'Bağlı PC Klasörü PDF & E-Kitapları (Bu Cihaz)',
+  documents: 'Bağlı PC Klasörü Belgeleri & Notları (Bu Cihaz)',
+};
+
+const PAGE_SIZE = 48;
 
 function getExtension(fileName: string): string {
   const trimmed = fileName.trim();
@@ -62,8 +96,8 @@ function getExtension(fileName: string): string {
   return trimmed.slice(dotIdx + 1).toLowerCase();
 }
 
-function formatBytes(sizeBytes: string): string {
-  const value = Number(sizeBytes);
+function formatBytes(sizeBytes: string | number): string {
+  const value = typeof sizeBytes === 'number' ? sizeBytes : Number(sizeBytes);
   if (!Number.isFinite(value) || value <= 0) {
     return '0 B';
   }
@@ -74,6 +108,50 @@ function formatBytes(sizeBytes: string): string {
   );
   const scaled = value / 1024 ** exponent;
   return `${scaled >= 100 || exponent === 0 ? scaled.toFixed(0) : scaled.toFixed(1)} ${units[exponent]}`;
+}
+
+interface LocalPreviewState {
+  readonly kind: 'image' | 'video' | 'audio' | 'pdf' | 'text';
+  readonly name: string;
+  readonly folderName: string;
+  readonly url?: string;
+  readonly textContent?: string;
+  readonly file: File;
+}
+
+function LocalPhotoThumb({
+  file,
+  alt,
+}: {
+  readonly file: File;
+  readonly alt: string;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    const objectUrl = URL.createObjectURL(file);
+    setUrl(objectUrl);
+    return () => {
+      URL.revokeObjectURL(objectUrl);
+    };
+  }, [file]);
+
+  if (!url) {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-[var(--fmkal-surface-input)] text-[var(--fmkal-text-muted)]">
+        <ImageIcon size={20} aria-hidden="true" />
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={url}
+      alt={alt}
+      loading="lazy"
+      className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+    />
+  );
 }
 
 export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
@@ -88,34 +166,49 @@ export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
     useState<UnifiedDeviceEntryDto | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
-  // Local Browser Folder Photos (for PC zero-install connected folders)
+  // Local Browser Folder items (works for photos, videos, music, ebooks, documents/notes)
   const [browserFolders, setBrowserFolders] = useState<SavedBrowserFolder[]>([]);
-  const [browserPhotos, setBrowserPhotos] = useState<
-    readonly { readonly item: LocalBrowserPhotoItem; readonly thumbUrl: string }[]
-  >([]);
+  const [localItems, setLocalItems] = useState<readonly LocalBrowserPhotoItem[]>([]);
+  const [visibleCount, setVisibleCount] = useState<number>(PAGE_SIZE);
   const [needsBrowserPerm, setNeedsBrowserPerm] = useState<boolean>(false);
-  const [loadingBrowserPhotos, setLoadingBrowserPhotos] = useState<boolean>(false);
-  const [localLightbox, setLocalLightbox] = useState<{
-    readonly name: string;
-    readonly folderName: string;
-    readonly url: string;
-  } | null>(null);
+  const [loadingLocal, setLoadingLocal] = useState<boolean>(false);
+  const [localPreview, setLocalPreview] = useState<LocalPreviewState | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
 
-  const loadLocalBrowserPhotos = useCallback(
+  const closeLocalPreview = useCallback(() => {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setLocalPreview(null);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  const loadLocalBrowserItems = useCallback(
     async (promptPermission: boolean) => {
-      if (kind !== 'photos' || isDemo) return;
-      setLoadingBrowserPhotos(true);
+      if (isDemo) return;
+      setLoadingLocal(true);
       try {
         const saved = await listSavedBrowserFolders();
         setBrowserFolders(saved);
         if (saved.length === 0) {
           setNeedsBrowserPerm(false);
-          setBrowserPhotos([]);
+          setLocalItems([]);
           return;
         }
 
+        const allowed = KIND_EXTENSIONS[kind];
         let anyMissingPerm = false;
         const collected: LocalBrowserPhotoItem[] = [];
+
         for (const folder of saved) {
           const ok = await ensureFolderPermission(
             folder.handle,
@@ -126,40 +219,31 @@ export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
             anyMissingPerm = true;
             continue;
           }
-          const items = await scanBrowserFolderPhotos(folder, 36, 3);
+          const items = await scanBrowserFolderByExtensions(
+            folder,
+            allowed,
+            500,
+            5,
+          );
           collected.push(...items);
         }
 
+        collected.sort((a, b) => b.lastModified - a.lastModified);
         setNeedsBrowserPerm(anyMissingPerm && collected.length === 0);
-        const mapped = collected.slice(0, 48).map((item) => ({
-          item,
-          thumbUrl: URL.createObjectURL(item.file),
-        }));
-        setBrowserPhotos((prev) => {
-          prev.forEach((p) => URL.revokeObjectURL(p.thumbUrl));
-          return mapped;
-        });
+        setLocalItems(collected);
+        setVisibleCount(PAGE_SIZE);
       } catch {
         // Ignore IndexedDB errors on unsupported browsers
       } finally {
-        setLoadingBrowserPhotos(false);
+        setLoadingLocal(false);
       }
     },
     [isDemo, kind],
   );
 
   useEffect(() => {
-    void loadLocalBrowserPhotos(false);
-  }, [loadLocalBrowserPhotos]);
-
-  useEffect(() => {
-    return () => {
-      setBrowserPhotos((prev) => {
-        prev.forEach((p) => URL.revokeObjectURL(p.thumbUrl));
-        return [];
-      });
-    };
-  }, []);
+    void loadLocalBrowserItems(false);
+  }, [loadLocalBrowserItems]);
 
   useEffect(() => {
     if (isDemo) {
@@ -195,14 +279,100 @@ export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
     });
   }, [entries, kind]);
 
-  const hasBrowserPhotoSection =
-    kind === 'photos' &&
+  const hasLocalSection =
     !isDemo &&
-    (browserPhotos.length > 0 || (browserFolders.length > 0 && needsBrowserPerm));
+    (localItems.length > 0 || (browserFolders.length > 0 && needsBrowserPerm));
 
-  if (isDemo || (matchingEntries.length === 0 && !hasBrowserPhotoSection)) {
+  if (isDemo || (matchingEntries.length === 0 && !hasLocalSection)) {
     return null;
   }
+
+  const triggerLocalDownload = (file: File) => {
+    const url = URL.createObjectURL(file);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = file.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+
+  const handleLocalItemClick = async (item: LocalBrowserPhotoItem) => {
+    const ext = getExtension(item.name);
+
+    if (KIND_EXTENSIONS.photos.has(ext)) {
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      const url = URL.createObjectURL(item.file);
+      previewUrlRef.current = url;
+      setLocalPreview({
+        kind: 'image',
+        name: item.name,
+        folderName: item.folderName,
+        url,
+        file: item.file,
+      });
+      return;
+    }
+
+    if (KIND_EXTENSIONS.video.has(ext)) {
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      const url = URL.createObjectURL(item.file);
+      previewUrlRef.current = url;
+      setLocalPreview({
+        kind: 'video',
+        name: item.name,
+        folderName: item.folderName,
+        url,
+        file: item.file,
+      });
+      return;
+    }
+
+    if (KIND_EXTENSIONS.music.has(ext)) {
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      const url = URL.createObjectURL(item.file);
+      previewUrlRef.current = url;
+      setLocalPreview({
+        kind: 'audio',
+        name: item.name,
+        folderName: item.folderName,
+        url,
+        file: item.file,
+      });
+      return;
+    }
+
+    if (ext === 'pdf') {
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      const url = URL.createObjectURL(item.file);
+      previewUrlRef.current = url;
+      setLocalPreview({
+        kind: 'pdf',
+        name: item.name,
+        folderName: item.folderName,
+        url,
+        file: item.file,
+      });
+      return;
+    }
+
+    if (TEXT_PREVIEW_EXTS.has(ext) && item.sizeBytes <= 2 * 1024 * 1024) {
+      try {
+        const textContent = await item.file.text();
+        setLocalPreview({
+          kind: 'text',
+          name: item.name,
+          folderName: item.folderName,
+          textContent,
+          file: item.file,
+        });
+        return;
+      } catch {
+        // Fallback to download
+      }
+    }
+
+    triggerLocalDownload(item.file);
+  };
 
   const handleItemClick = async (entry: UnifiedDeviceEntryDto): Promise<void> => {
     if (entry.deviceStatus !== DeviceStatus.ONLINE) {
@@ -269,6 +439,15 @@ export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
         />
       );
     }
+    if (kind === 'documents') {
+      return (
+        <FileText
+          size={15}
+          className="text-[var(--fmkal-cyber-electric)] shrink-0"
+          aria-hidden="true"
+        />
+      );
+    }
     return (
       <BookOpen
         size={15}
@@ -278,9 +457,12 @@ export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
     );
   };
 
+  const visibleLocalItems = localItems.slice(0, visibleCount);
+  const remainingLocalCount = Math.max(0, localItems.length - visibleCount);
+
   return (
     <>
-      {hasBrowserPhotoSection && (
+      {hasLocalSection && (
         <AmbientGlowCard glow="emerald" glowIntensity="subtle" padding="sm">
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -291,11 +473,11 @@ export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
                   aria-hidden="true"
                 />
                 <h2 className="text-xs font-semibold text-[var(--fmkal-text-primary)] truncate">
-                  Bağlı PC Klasörü Fotoğrafları (Bu Cihaz)
+                  {LOCAL_SECTION_TITLE[kind]}
                 </h2>
-                {browserPhotos.length > 0 && (
+                {localItems.length > 0 && (
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)] shrink-0">
-                    {browserPhotos.length}
+                    {visibleLocalItems.length} / {localItems.length}
                   </span>
                 )}
               </div>
@@ -303,41 +485,77 @@ export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
                 <GlassButton
                   size="sm"
                   variant="emerald"
-                  loading={loadingBrowserPhotos}
-                  onClick={() => void loadLocalBrowserPhotos(true)}
+                  loading={loadingLocal}
+                  onClick={() => void loadLocalBrowserItems(true)}
                 >
                   Klasör İznini Onayla ve Göster
                 </GlassButton>
               )}
             </div>
 
-            {browserPhotos.length > 0 && (
-              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
-                {browserPhotos.map(({ item, thumbUrl }) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() =>
-                      setLocalLightbox({
-                        name: item.name,
-                        folderName: item.folderName,
-                        url: thumbUrl,
-                      })
-                    }
-                    className="group relative aspect-square rounded-xl overflow-hidden border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)] cursor-pointer"
-                    title={`${item.folderName}/${item.relativePath}`}
-                  >
-                    <img
-                      src={thumbUrl}
-                      alt={item.name}
-                      loading="lazy"
-                      className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
-                    />
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-1.5 py-1 text-[10px] text-white truncate">
-                      {item.name}
-                    </div>
-                  </button>
-                ))}
+            {visibleLocalItems.length > 0 &&
+              (kind === 'photos' ? (
+                <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
+                  {visibleLocalItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => void handleLocalItemClick(item)}
+                      className="group relative aspect-square rounded-xl overflow-hidden border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)] cursor-pointer"
+                      title={`${item.folderName}/${item.relativePath}`}
+                    >
+                      <LocalPhotoThumb file={item.file} alt={item.name} />
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-1.5 py-1 text-[10px] text-white truncate">
+                        {item.name}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-2">
+                  {visibleLocalItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => void handleLocalItemClick(item)}
+                      className="group flex flex-col justify-between gap-2 p-2.5 rounded-xl text-left border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)] hover:border-[var(--fmkal-accent-emerald)]/60 hover:bg-[var(--fmkal-surface-pill-hover)] transition-all cursor-pointer"
+                      title={`${item.folderName}/${item.relativePath}`}
+                    >
+                      <div className="flex items-start gap-2 min-w-0">
+                        <span className="mt-0.5">{renderKindIcon()}</span>
+                        <span className="text-xs font-medium text-[var(--fmkal-text-primary)] truncate flex-1">
+                          {item.name}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--fmkal-text-muted)]">
+                        <span className="truncate">{item.folderName}</span>
+                        <span className="font-mono shrink-0">
+                          {formatBytes(item.sizeBytes)}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              ))}
+
+            {remainingLocalCount > 0 && (
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <GlassButton
+                  size="sm"
+                  variant="glass"
+                  onClick={() =>
+                    setVisibleCount((prev) => prev + PAGE_SIZE)
+                  }
+                >
+                  Daha Fazla Göster (+{Math.min(PAGE_SIZE, remainingLocalCount)})
+                </GlassButton>
+                <GlassButton
+                  size="sm"
+                  variant="emerald"
+                  onClick={() => setVisibleCount(localItems.length)}
+                >
+                  Tümünü Göster ({localItems.length})
+                </GlassButton>
               </div>
             )}
           </div>
@@ -345,141 +563,189 @@ export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
       )}
 
       {matchingEntries.length > 0 && (
-      <AmbientGlowCard
-        glow={KIND_GLOW[kind]}
-        glowIntensity="subtle"
-        padding="sm"
-      >
-        <div className="flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <Laptop
-                size={15}
-                className="text-[var(--fmkal-accent-electric)] shrink-0"
-                aria-hidden="true"
-              />
-              <h2 className="text-xs font-semibold text-[var(--fmkal-text-primary)] truncate">
-                {t('devices.mediaStrip.title')}
-              </h2>
-              <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-[var(--fmkal-accent-electric-soft)] text-[var(--fmkal-accent-electric)] shrink-0">
-                {matchingEntries.length}
-              </span>
+        <AmbientGlowCard
+          glow={KIND_GLOW[kind]}
+          glowIntensity="subtle"
+          padding="sm"
+        >
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Laptop
+                  size={15}
+                  className="text-[var(--fmkal-accent-electric)] shrink-0"
+                  aria-hidden="true"
+                />
+                <h2 className="text-xs font-semibold text-[var(--fmkal-text-primary)] truncate">
+                  {t('devices.mediaStrip.title')}
+                </h2>
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-[var(--fmkal-accent-electric-soft)] text-[var(--fmkal-accent-electric)] shrink-0">
+                  {matchingEntries.length}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setCollapsed((prev) => !prev)}
+                aria-expanded={!collapsed}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)] hover:bg-[var(--fmkal-surface-pill-hover)] transition-colors cursor-pointer shrink-0"
+              >
+                <span>
+                  {collapsed
+                    ? t('devices.mediaStrip.expand')
+                    : t('devices.mediaStrip.collapse')}
+                </span>
+                {collapsed ? (
+                  <ChevronDown size={13} aria-hidden="true" />
+                ) : (
+                  <ChevronUp size={13} aria-hidden="true" />
+                )}
+              </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setCollapsed((prev) => !prev)}
-              aria-expanded={!collapsed}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)] hover:bg-[var(--fmkal-surface-pill-hover)] transition-colors cursor-pointer shrink-0"
-            >
-              <span>
-                {collapsed
-                  ? t('devices.mediaStrip.expand')
-                  : t('devices.mediaStrip.collapse')}
-              </span>
-              {collapsed ? (
-                <ChevronDown size={13} aria-hidden="true" />
-              ) : (
-                <ChevronUp size={13} aria-hidden="true" />
-              )}
-            </button>
-          </div>
-
-          {!collapsed && (
-            <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1">
-              {matchingEntries.slice(0, 24).map((entry) => {
-                const isOnline = entry.deviceStatus === DeviceStatus.ONLINE;
-                const isDownloadOnly =
-                  getExtension(entry.name) === 'epub' ||
-                  !isPreviewableDeviceFile(entry.name);
-                return (
-                  <button
-                    key={entry.entryId}
-                    type="button"
-                    disabled={downloadingId === entry.entryId}
-                    onClick={() => void handleItemClick(entry)}
-                    className={`group flex flex-col justify-between gap-2 min-w-[200px] max-w-[230px] shrink-0 p-2.5 rounded-xl text-left border transition-all cursor-pointer ${
-                      isOnline
-                        ? 'bg-[var(--fmkal-surface-input)] border-[var(--fmkal-border-glass)] hover:border-[var(--fmkal-accent-electric)]/50 hover:bg-[var(--fmkal-surface-pill-hover)]'
-                        : 'bg-[var(--fmkal-surface-input)]/60 border-[var(--fmkal-border-subtle)] opacity-65'
-                    }`}
-                  >
-                    <div className="flex items-start gap-2 min-w-0">
-                      <span className="mt-0.5">{renderKindIcon()}</span>
-                      <span
-                        className="text-xs font-medium text-[var(--fmkal-text-primary)] truncate flex-1"
-                        title={entry.name}
-                      >
-                        {entry.name}
-                      </span>
-                      {isDownloadOnly && isOnline && (
-                        <Download
-                          size={12}
-                          className="text-[var(--fmkal-text-muted)] group-hover:text-[var(--fmkal-accent-electric)] shrink-0 mt-0.5"
-                          aria-label={t('devices.mediaStrip.downloadAction')}
-                        />
-                      )}
-                    </div>
-
-                    <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--fmkal-text-muted)]">
-                      <span className="inline-flex items-center gap-1 truncate">
-                        {isOnline ? (
-                          <Wifi
-                            size={10}
-                            className="text-[var(--fmkal-accent-emerald)] shrink-0"
-                            aria-hidden="true"
-                          />
-                        ) : (
-                          <WifiOff
-                            size={10}
-                            className="text-[var(--fmkal-text-muted)] shrink-0"
-                            aria-hidden="true"
+            {!collapsed && (
+              <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1">
+                {matchingEntries.slice(0, 48).map((entry) => {
+                  const isOnline = entry.deviceStatus === DeviceStatus.ONLINE;
+                  const isDownloadOnly =
+                    getExtension(entry.name) === 'epub' ||
+                    !isPreviewableDeviceFile(entry.name);
+                  return (
+                    <button
+                      key={entry.entryId}
+                      type="button"
+                      disabled={downloadingId === entry.entryId}
+                      onClick={() => void handleItemClick(entry)}
+                      className={`group flex flex-col justify-between gap-2 min-w-[200px] max-w-[230px] shrink-0 p-2.5 rounded-xl text-left border transition-all cursor-pointer ${
+                        isOnline
+                          ? 'bg-[var(--fmkal-surface-input)] border-[var(--fmkal-border-glass)] hover:border-[var(--fmkal-accent-electric)]/50 hover:bg-[var(--fmkal-surface-pill-hover)]'
+                          : 'bg-[var(--fmkal-surface-input)]/60 border-[var(--fmkal-border-subtle)] opacity-65'
+                      }`}
+                    >
+                      <div className="flex items-start gap-2 min-w-0">
+                        <span className="mt-0.5">{renderKindIcon()}</span>
+                        <span
+                          className="text-xs font-medium text-[var(--fmkal-text-primary)] truncate flex-1"
+                          title={entry.name}
+                        >
+                          {entry.name}
+                        </span>
+                        {isDownloadOnly && isOnline && (
+                          <Download
+                            size={12}
+                            className="text-[var(--fmkal-text-muted)] group-hover:text-[var(--fmkal-accent-electric)] shrink-0 mt-0.5"
+                            aria-label={t('devices.mediaStrip.downloadAction')}
                           />
                         )}
-                        <span className="truncate">
-                          {entry.deviceName} · {entry.rootLabel}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--fmkal-text-muted)]">
+                        <span className="inline-flex items-center gap-1 truncate">
+                          {isOnline ? (
+                            <Wifi
+                              size={10}
+                              className="text-[var(--fmkal-accent-emerald)] shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <WifiOff
+                              size={10}
+                              className="text-[var(--fmkal-text-muted)] shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span className="truncate">
+                            {entry.deviceName} · {entry.rootLabel}
+                          </span>
                         </span>
-                      </span>
-                      <span className="font-mono shrink-0">
-                        {formatBytes(entry.sizeBytes)}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-      </AmbientGlowCard>
+                        <span className="font-mono shrink-0">
+                          {formatBytes(entry.sizeBytes)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </AmbientGlowCard>
       )}
 
-      {localLightbox && (
+      {localPreview && (
         <div
           className="fixed inset-0 z-[120] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
-          onClick={() => setLocalLightbox(null)}
+          onClick={closeLocalPreview}
         >
           <div
-            className="relative max-w-5xl max-h-[90vh] flex flex-col items-center gap-3"
+            className="relative w-full max-w-5xl max-h-[90vh] flex flex-col gap-3 rounded-2xl border border-white/15 bg-[#0b1020]/95 p-4 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-full flex items-center justify-between gap-4 text-white text-xs">
               <span className="truncate font-medium">
-                {localLightbox.folderName} / {localLightbox.name}
+                {localPreview.folderName} / {localPreview.name}
               </span>
-              <button
-                type="button"
-                onClick={() => setLocalLightbox(null)}
-                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
-                aria-label={t('common.close')}
-              >
-                <X size={16} />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => triggerLocalDownload(localPreview.file)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                >
+                  <Download size={14} />
+                  <span>{t('files.download')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={closeLocalPreview}
+                  className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                  aria-label={t('common.close')}
+                >
+                  <X size={16} />
+                </button>
+              </div>
             </div>
-            <img
-              src={localLightbox.url}
-              alt={localLightbox.name}
-              className="max-h-[82vh] max-w-full rounded-xl object-contain shadow-2xl"
-            />
+
+            {localPreview.kind === 'image' && localPreview.url && (
+              <img
+                src={localPreview.url}
+                alt={localPreview.name}
+                className="max-h-[78vh] max-w-full mx-auto rounded-xl object-contain"
+              />
+            )}
+
+            {localPreview.kind === 'video' && localPreview.url && (
+              <video
+                src={localPreview.url}
+                controls
+                autoPlay
+                className="max-h-[78vh] w-full rounded-xl bg-black"
+              />
+            )}
+
+            {localPreview.kind === 'audio' && localPreview.url && (
+              <div className="py-10 flex flex-col items-center gap-4">
+                <Music size={40} className="text-emerald-400" />
+                <audio
+                  src={localPreview.url}
+                  controls
+                  autoPlay
+                  className="w-full max-w-md"
+                />
+              </div>
+            )}
+
+            {localPreview.kind === 'pdf' && localPreview.url && (
+              <iframe
+                src={localPreview.url}
+                title={localPreview.name}
+                className="w-full h-[78vh] rounded-xl bg-white"
+              />
+            )}
+
+            {localPreview.kind === 'text' && (
+              <pre className="w-full max-h-[78vh] overflow-auto rounded-xl bg-black/60 p-4 text-xs text-slate-100 whitespace-pre-wrap font-mono">
+                {localPreview.textContent ?? ''}
+              </pre>
+            )}
           </div>
         </div>
       )}

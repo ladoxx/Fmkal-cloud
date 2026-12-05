@@ -235,10 +235,11 @@ export async function getBrowserFile(
   return fileHandle.getFile();
 }
 
-export async function scanBrowserFolderPhotos(
+export async function scanBrowserFolderByExtensions(
   folder: SavedBrowserFolder,
-  maxCount = 48,
-  maxDepth = 3,
+  allowedExtensions: ReadonlySet<string>,
+  maxCount = 500,
+  maxDepth = 5,
 ): Promise<LocalBrowserPhotoItem[]> {
   const granted = await ensureFolderPermission(folder.handle, false, 'read');
   if (!granted) return [];
@@ -264,23 +265,30 @@ export async function scanBrowserFolderPhotos(
           if (depth < maxDepth) {
             await walk(entry, rel, depth + 1);
           }
-        } else if (isBrowserImageFileName(entry.name)) {
-          try {
-            const file = await entry.getFile();
-            if (file.size > 0) {
-              results.push({
-                id: `${folder.id}:${rel}`,
-                folderId: folder.id,
-                folderName: folder.name,
-                name: entry.name,
-                relativePath: rel,
-                sizeBytes: file.size,
-                lastModified: file.lastModified,
-                file,
-              });
+        } else {
+          const dot = entry.name.lastIndexOf('.');
+          const ext =
+            dot > 0 && dot < entry.name.length - 1
+              ? entry.name.slice(dot + 1).toLowerCase()
+              : '';
+          if (ext && allowedExtensions.has(ext)) {
+            try {
+              const file = await entry.getFile();
+              if (file.size > 0) {
+                results.push({
+                  id: `${folder.id}:${rel}`,
+                  folderId: folder.id,
+                  folderName: folder.name,
+                  name: entry.name,
+                  relativePath: rel,
+                  sizeBytes: file.size,
+                  lastModified: file.lastModified,
+                  file,
+                });
+              }
+            } catch {
+              // Skip unreadable / OneDrive cloud-only stub files safely
             }
-          } catch {
-            // Skip unreadable / OneDrive cloud-only stub files safely
           }
         }
       }
@@ -291,6 +299,19 @@ export async function scanBrowserFolderPhotos(
 
   await walk(folder.handle, '', 0);
   return results.sort((a, b) => b.lastModified - a.lastModified);
+}
+
+export async function scanBrowserFolderPhotos(
+  folder: SavedBrowserFolder,
+  maxCount = 500,
+  maxDepth = 5,
+): Promise<LocalBrowserPhotoItem[]> {
+  return scanBrowserFolderByExtensions(
+    folder,
+    BROWSER_PHOTO_EXTS,
+    maxCount,
+    maxDepth,
+  );
 }
 
 export async function createBrowserSubfolder(
