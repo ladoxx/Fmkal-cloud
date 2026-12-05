@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common';
 import {
   IsNotEmpty,
+  IsOptional,
   IsString,
   Matches,
   MaxLength,
@@ -56,13 +57,13 @@ export class TotpCodeDto {
 
 export class DisableTotpDto {
   @IsString()
-  @Matches(/^\d{6}$/, { message: 'code must be a 6-digit numeric TOTP code' })
+  @Matches(/^\d{6}$/, { message: 'code must be a 6-digit numeric 2FA code' })
   code!: string;
 
+  @IsOptional()
   @IsString()
-  @IsNotEmpty()
   @MaxLength(128)
-  password!: string;
+  password?: string;
 }
 
 @Controller('security')

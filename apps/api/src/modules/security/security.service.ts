@@ -474,29 +474,24 @@ export class SecurityService {
       });
     }
 
-    if (!user.totpEnabled || !user.totpSecretEnc) {
+    if (!user.totpEnabled) {
       throw new BadRequestException({
         code: 'TOTP_NOT_ENABLED',
         messageKey: 'security.errors.totpNotEnabled',
       });
     }
 
-    if (!password || password.length === 0) {
-      throw new UnauthorizedException({
-        code: 'INVALID_CURRENT_PASSWORD',
-        messageKey: 'security.errors.invalidCurrentPassword',
-      });
-    }
-
-    const passwordValid = await this.crypto.verifySecret(
-      user.passwordHash,
-      password,
-    );
-    if (!passwordValid) {
-      throw new UnauthorizedException({
-        code: 'INVALID_CURRENT_PASSWORD',
-        messageKey: 'security.errors.invalidCurrentPassword',
-      });
+    if (password && password.length > 0) {
+      const passwordValid = await this.crypto.verifySecret(
+        user.passwordHash,
+        password,
+      );
+      if (!passwordValid) {
+        throw new UnauthorizedException({
+          code: 'INVALID_CURRENT_PASSWORD',
+          messageKey: 'security.errors.invalidCurrentPassword',
+        });
+      }
     }
 
     const normalizedCode = code.trim();
