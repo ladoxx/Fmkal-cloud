@@ -280,6 +280,44 @@ export class RedisSecurityService implements ThrottlerStorage, OnModuleDestroy {
   }
 
   /**
+   * Stores a single-use device pairing code hash mapped to a userId (default 5m TTL).
+   */
+  async registerDevicePairingCode(
+    codeHash: string,
+    userId: string,
+    ttlSec = 300,
+  ): Promise<void> {
+    await this.setString(`fmkal:device:pair:${codeHash}`, userId, ttlSec);
+  }
+
+  async consumeDevicePairingCode(codeHash: string): Promise<string | null> {
+    const key = `fmkal:device:pair:${codeHash}`;
+    if (this.redis && this.redisReady) {
+      try {
+        const script = `
+          local v = redis.call('GET', KEYS[1])
+          if v then
+            redis.call('DEL', KEYS[1])
+            return v
+          end
+          return nil
+        `;
+        const res = await this.redis.eval(script, 1, key);
+        return typeof res === 'string' && res.length > 0 ? res : null;
+      } catch {
+        // Fallback below
+      }
+    }
+
+    const userId = this.getMemory(key);
+    if (!userId) {
+      return null;
+    }
+    this.memoryStore.delete(key);
+    return userId;
+  }
+
+  /**
    * Stores a single-use hashed 6-digit email OTP code (for 2FA setup, login, or disable).
    */
   async storeEmailOtpCode(

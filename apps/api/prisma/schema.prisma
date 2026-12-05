@@ -41,6 +41,19 @@ enum StoragePoolType {
   MEDIA_HDD
   BACKUP
   DEMO_SANDBOX
+  REMOTE_DEVICE
+}
+
+enum DeviceStatus {
+  ONLINE
+  OFFLINE
+  REVOKED
+}
+
+enum DeviceStorageMode {
+  DEVICE_ONLY
+  DISTRIBUTED
+  SYNC
 }
 
 enum ContactStatus {
@@ -106,6 +119,7 @@ model User {
   passwordEntries    PasswordVaultEntry[]
   ocrEntries         FileOcrIndex[]
   auditLogs          AuditLog[]
+  storageDevices     StorageDevice[]
 
   @@index([role])
   @@index([isActive])
@@ -897,4 +911,51 @@ model RetentionPolicy {
   updatedAt           DateTime  @updatedAt @map("updated_at")
 
   @@map("retention_policies")
+}
+
+// ============================================================================
+// REMOTE STORAGE DEVICES (V2 PERSONAL CLOUD AGENT)
+// ============================================================================
+
+model StorageDevice {
+  id           String            @id @default(uuid())
+  ownerId      String            @map("owner_id")
+  name         String
+  os           String
+  arch         String
+  agentVersion String?           @map("agent_version")
+  publicKey    String            @unique @map("public_key")
+  status       DeviceStatus      @default(OFFLINE)
+  storageMode  DeviceStorageMode @default(DISTRIBUTED) @map("storage_mode")
+  totalBytes   BigInt?           @map("total_bytes")
+  freeBytes    BigInt?           @map("free_bytes")
+  lastSeenAt   DateTime?         @map("last_seen_at")
+  revokedAt    DateTime?         @map("revoked_at")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+
+  owner        User                @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  allowedRoots DeviceAllowedRoot[]
+
+  @@index([ownerId, status])
+  @@index([ownerId, createdAt])
+  @@map("storage_devices")
+}
+
+model DeviceAllowedRoot {
+  id         String   @id @default(uuid())
+  deviceId   String   @map("device_id")
+  label      String
+  localPath  String   @map("local_path")
+  isReadOnly Boolean  @default(false) @map("is_read_only")
+  isActive   Boolean  @default(true) @map("is_active")
+  quotaBytes BigInt?  @map("quota_bytes")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  device StorageDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, localPath])
+  @@index([deviceId, isActive])
+  @@map("device_allowed_roots")
 }

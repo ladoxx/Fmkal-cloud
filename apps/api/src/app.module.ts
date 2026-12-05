@@ -29,6 +29,7 @@ import { ClipboardModule } from './modules/clipboard/clipboard.module';
 import { ChatModule } from './modules/chat/chat.module';
 import { VaultModule } from './modules/vault/vault.module';
 import { SystemModule } from './modules/system/system.module';
+import { DevicesModule } from './modules/devices/devices.module';
 
 @Module({
   imports: [
@@ -75,6 +76,7 @@ import { SystemModule } from './modules/system/system.module';
     ChatModule,
     VaultModule,
     SystemModule,
+    DevicesModule,
   ],
   providers: [
     {

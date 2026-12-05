@@ -8,6 +8,7 @@ import {
   Home,
   Image,
   Languages,
+  Laptop,
   LayoutGrid,
   Lock,
   LogOut,
@@ -43,6 +44,7 @@ import { useMusicPlayer } from './stores/musicPlayerStore';
 import { SetupWizardPage } from './features/setup/SetupWizardPage';
 import { LoginPage } from './features/auth/LoginPage';
 import { FileManagerPage } from './features/files/FileManagerPage';
+import { DevicesPage } from './features/devices/DevicesPage';
 import { DashboardPage } from './features/dashboard/DashboardPage';
 import { CommandSearchModal } from './features/search/CommandSearchModal';
 import { NotificationPopover } from './features/notifications/NotificationPopover';
@@ -335,6 +337,7 @@ export function App() {
   const navItems: FloatingDockNavItem[] = [
     { id: 'dashboard', label: t('nav.dashboard'), icon: <Home size={18} /> },
     { id: 'files', label: t('nav.files'), icon: <FolderKanban size={18} /> },
+    { id: 'devices', label: t('nav.devices'), icon: <Laptop size={18} /> },
     { id: 'photos', label: t('nav.photos'), icon: <Image size={18} /> },
     { id: 'video', label: t('nav.videoCenter'), icon: <Video size={18} /> },
     { id: 'music', label: t('nav.music'), icon: <Music size={18} /> },
@@ -351,6 +354,7 @@ export function App() {
   const mobileNavItems = [
     { id: 'dashboard', label: t('nav.dashboard'), icon: <Home size={18} /> },
     { id: 'files', label: t('nav.files'), icon: <FolderKanban size={18} /> },
+    { id: 'devices', label: t('nav.devices'), icon: <Laptop size={18} /> },
     { id: 'photos', label: t('nav.photos'), icon: <Image size={18} /> },
     { id: 'ebooks', label: t('nav.ebooks'), icon: <BookOpen size={18} /> },
   ] as const;
@@ -470,6 +474,8 @@ export function App() {
               })
             }
           />
+        ) : activeNav === 'devices' ? (
+          <DevicesPage />
         ) : activeNav === 'photos' ? (
           <PhotosPage />
         ) : activeNav === 'video' ? (

@@ -25,6 +25,19 @@ export enum StoragePoolType {
   MEDIA_HDD = 'MEDIA_HDD',
   BACKUP = 'BACKUP',
   DEMO_SANDBOX = 'DEMO_SANDBOX',
+  REMOTE_DEVICE = 'REMOTE_DEVICE',
+}
+
+export enum DeviceStatus {
+  ONLINE = 'ONLINE',
+  OFFLINE = 'OFFLINE',
+  REVOKED = 'REVOKED',
+}
+
+export enum DeviceStorageMode {
+  DEVICE_ONLY = 'DEVICE_ONLY',
+  DISTRIBUTED = 'DISTRIBUTED',
+  SYNC = 'SYNC',
 }
 
 export type EmailTemplateKey =
@@ -1271,6 +1284,75 @@ export interface CleanupRunResponse {
 
 export interface SendTestEmailRequest {
   toEmail: string;
+}
+
+export interface DeviceAllowedRootDto {
+  id: string;
+  deviceId: string;
+  label: string;
+  localPath: string;
+  isReadOnly: boolean;
+  isActive: boolean;
+  quotaBytes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StorageDeviceDto {
+  id: string;
+  ownerId: string;
+  name: string;
+  os: string;
+  arch: string;
+  agentVersion: string | null;
+  publicKey: string;
+  status: DeviceStatus;
+  storageMode: DeviceStorageMode;
+  totalBytes: string | null;
+  freeBytes: string | null;
+  lastSeenAt: string | null;
+  revokedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  allowedRoots: DeviceAllowedRootDto[];
+}
+
+export interface CreatePairingCodeResponse {
+  code: string;
+  expiresAt: string;
+}
+
+export interface CompleteDevicePairingRequest {
+  pairingCode: string;
+  name: string;
+  os: string;
+  arch: string;
+  agentVersion?: string;
+  publicKey: string;
+}
+
+export interface CompleteDevicePairingResponse {
+  device: StorageDeviceDto;
+  serverWsUrl: string;
+}
+
+export interface UpdateDeviceRequest {
+  name?: string;
+  storageMode?: DeviceStorageMode;
+}
+
+export interface AddDeviceRootRequest {
+  label: string;
+  localPath: string;
+  isReadOnly?: boolean;
+  quotaBytes?: string | null;
+}
+
+export interface UpdateDeviceRootRequest {
+  label?: string;
+  isReadOnly?: boolean;
+  isActive?: boolean;
+  quotaBytes?: string | null;
 }
 
 export const DEMO_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB

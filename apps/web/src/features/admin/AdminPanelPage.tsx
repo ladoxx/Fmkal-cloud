@@ -1325,6 +1325,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                       [StoragePoolType.BACKUP]: 'Yedekleme Diski',
                       [StoragePoolType.DEFAULT]: 'Varsayılan Depolama',
                       [StoragePoolType.DEMO_SANDBOX]: 'Demo Sandbox',
+                      [StoragePoolType.REMOTE_DEVICE]: 'Uzak Cihaz (Agent)',
                     };
                     return (
                       <option key={st} value={st}>
