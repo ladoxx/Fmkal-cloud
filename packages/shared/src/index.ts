@@ -197,6 +197,8 @@ export interface SecurityAuditItem {
 export interface TotpSetupResponse {
   secret: string;
   otpauthUrl: string;
+  emailSent?: boolean;
+  maskedEmail?: string;
 }
 
 export interface ChangePasswordRequest {

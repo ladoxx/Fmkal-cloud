@@ -279,6 +279,49 @@ export class RedisSecurityService implements ThrottlerStorage, OnModuleDestroy {
     return userId;
   }
 
+  /**
+   * Stores a single-use hashed 6-digit email OTP code (for 2FA setup, login, or disable).
+   */
+  async storeEmailOtpCode(
+    scope: 'setup' | 'login' | 'disable',
+    keyId: string,
+    codeHash: string,
+    ttlSec = 600,
+  ): Promise<void> {
+    await this.setString(`fmkal:2fa:email_otp:${scope}:${keyId}`, codeHash, ttlSec);
+  }
+
+  async verifyAndConsumeEmailOtpCode(
+    scope: 'setup' | 'login' | 'disable',
+    keyId: string,
+    codeHash: string,
+  ): Promise<boolean> {
+    const key = `fmkal:2fa:email_otp:${scope}:${keyId}`;
+    if (this.redis && this.redisReady) {
+      try {
+        const script = `
+          local v = redis.call('GET', KEYS[1])
+          if v == ARGV[1] then
+            redis.call('DEL', KEYS[1])
+            return 1
+          end
+          return 0
+        `;
+        const res = await this.redis.eval(script, 1, key, codeHash);
+        return Number(res) === 1;
+      } catch {
+        // Fallback below
+      }
+    }
+
+    const stored = this.getMemory(key);
+    if (!stored || stored !== codeHash) {
+      return false;
+    }
+    this.memoryStore.delete(key);
+    return true;
+  }
+
   private async getString(key: string): Promise<string | null> {
     if (this.redis && this.redisReady) {
       try {

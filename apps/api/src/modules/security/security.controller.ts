@@ -137,8 +137,30 @@ export class SecurityController {
   @Throttle({ default: { ttl: 60_000, limit: 6 } })
   async setupTotp(
     @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
   ): Promise<ApiResponse<TotpSetupResponse>> {
-    const data = await this.securityService.setupTotp(user);
+    const data = await this.securityService.setupTotp(
+      user,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('2fa/send-disable-code')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  async sendDisable2faCode(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() req: Request,
+  ): Promise<ApiResponse<{ emailSent: boolean; maskedEmail: string }>> {
+    const data = await this.securityService.sendDisable2faCode(
+      user,
+      this.extractMeta(req),
+    );
     return {
       success: true,
       data,

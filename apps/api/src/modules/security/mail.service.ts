@@ -61,14 +61,18 @@ const DEFAULT_EMAIL_TEMPLATES: Record<EmailTemplateKey, DefaultEmailTemplate> = 
 </html>`,
   },
   TWO_FACTOR_ALERT: {
-    subject: '{{siteName}} — 2FA Doğrulama Bildirimi',
+    subject: '{{siteName}} — 2FA Doğrulama Kodu: {{code}}',
     htmlBody: `<!doctype html>
 <html lang="tr">
 <body style="margin:0;padding:24px;background:#0b1120;font-family:Arial,Helvetica,sans-serif;color:#e2e8f0;">
   <div style="max-width:560px;margin:0 auto;background:#111827;border:1px solid #1e293b;border-radius:16px;padding:28px;">
     <h2 style="margin:0 0 12px;color:#a78bfa;">{{siteName}} — İki Faktörlü Doğrulama (2FA)</h2>
     <p style="margin:0 0 14px;line-height:1.6;">Merhaba <strong>{{displayName}}</strong> (@{{username}}),</p>
-    <p style="margin:0 0 16px;line-height:1.6;">Hesabınız için 2FA doğrulama adımı tetiklendi. Kimlik doğrulama uygulamanızdaki 6 haneli kodu kullanarak girişi tamamlayabilirsiniz.</p>
+    <p style="margin:0 0 16px;line-height:1.6;">Hesabınız için 2FA doğrulama kodunuz aşağıdadır. Bu kod tek kullanımlıktır ve kısa süre içinde geçerliliğini yitirir:</p>
+    <div style="background:#0f172a;border:1px solid #4c1d95;border-radius:14px;padding:18px;text-align:center;margin:0 0 18px;">
+      <div style="font-size:12px;color:#94a3b8;margin-bottom:6px;">6 Haneli Doğrulama Kodunuz</div>
+      <div style="font-family:monospace;font-size:30px;font-weight:700;letter-spacing:8px;color:#c4b5fd;">{{code}}</div>
+    </div>
     <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;padding:14px;font-size:13px;line-height:1.7;">
       <div><strong>Zaman:</strong> {{time}}</div>
       <div><strong>IP Adresi:</strong> {{ipAddress}}</div>

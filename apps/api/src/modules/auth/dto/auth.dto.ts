@@ -95,6 +95,12 @@ export class Verify2faDto implements Verify2faRequest {
   code!: string;
 }
 
+export class Resend2faDto {
+  @IsString()
+  @IsNotEmpty()
+  challengeToken!: string;
+}
+
 export class ForgotPasswordDto implements ForgotPasswordRequest {
   @IsString()
   @IsNotEmpty()

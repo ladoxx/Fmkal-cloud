@@ -1,3 +1,4 @@
+import { randomInt } from 'crypto';
 import {
   BadRequestException,
   Injectable,
@@ -153,12 +154,24 @@ export class AuthService {
       );
 
       if (user.role !== UserRole.DEMO && user.email) {
-        void this.mailService.sendTemplatedEmail(user.email, 'TWO_FACTOR_ALERT', {
-          username: user.username,
-          displayName: user.displayName,
-          ipAddress: meta.ipAddress ?? '—',
-          userAgent: meta.userAgent ?? '—',
-        });
+        const emailCode = String(randomInt(100000, 1000000));
+        await this.redisSecurity.storeEmailOtpCode(
+          'login',
+          challengeJti,
+          this.crypto.sha256(emailCode),
+          300,
+        );
+        void this.mailService.sendTemplatedEmail(
+          user.email,
+          'TWO_FACTOR_ALERT',
+          {
+            username: user.username,
+            displayName: user.displayName,
+            code: emailCode,
+            ipAddress: meta.ipAddress ?? '—',
+            userAgent: meta.userAgent ?? '—',
+          },
+        );
       }
 
       return {
@@ -210,28 +223,39 @@ export class AuthService {
       where: { id: payload.sub },
     });
 
-    if (!user || !user.isActive || !user.totpEnabled || !user.totpSecretEnc) {
+    if (!user || !user.isActive || !user.totpEnabled) {
       throw new UnauthorizedException({
         code: 'INVALID_CHALLENGE_TOKEN',
         messageKey: 'auth.errors.invalidChallengeToken',
       });
     }
 
-    let decryptedSecret: string;
-    try {
-      decryptedSecret = this.crypto.decryptText(user.totpSecretEnc);
-    } catch {
-      throw new UnauthorizedException({
-        code: 'INVALID_2FA_CODE',
-        messageKey: 'auth.errors.invalid2faCode',
-      });
+    const normalizedCode = dto.code.trim();
+    let codeAccepted = await this.redisSecurity.verifyAndConsumeEmailOtpCode(
+      'login',
+      payload.jti,
+      this.crypto.sha256(normalizedCode),
+    );
+
+    if (!codeAccepted && user.totpSecretEnc) {
+      try {
+        const decryptedSecret = this.crypto.decryptText(user.totpSecretEnc);
+        const matchedStep = this.crypto.verifyTotpCodeWithStep(
+          decryptedSecret,
+          normalizedCode,
+        );
+        if (
+          matchedStep !== null &&
+          (await this.redisSecurity.consumeTotpStep(user.id, matchedStep))
+        ) {
+          codeAccepted = true;
+        }
+      } catch {
+        codeAccepted = false;
+      }
     }
 
-    const matchedStep = this.crypto.verifyTotpCodeWithStep(
-      decryptedSecret,
-      dto.code,
-    );
-    if (matchedStep === null) {
+    if (!codeAccepted) {
       const failResult = await this.redisSecurity.record2faChallengeFailure(
         payload.jti,
       );
@@ -260,18 +284,6 @@ export class AuthService {
       });
     }
 
-    const stepAccepted = await this.redisSecurity.consumeTotpStep(
-      user.id,
-      matchedStep,
-    );
-    if (!stepAccepted) {
-      await this.redisSecurity.record2faChallengeFailure(payload.jti);
-      throw new UnauthorizedException({
-        code: 'INVALID_2FA_CODE',
-        messageKey: 'auth.errors.invalid2faCode',
-      });
-    }
-
     const challengeConsumed = await this.redisSecurity.consume2faChallenge(
       payload.jti,
       user.id,
@@ -284,6 +296,70 @@ export class AuthService {
     }
 
     return this.createAuthenticatedSession(user, meta, 'LOGIN_2FA_SUCCESS');
+  }
+
+  async resend2faCode(
+    challengeToken: string,
+    meta: AuthRequestMeta,
+  ): Promise<{ sent: boolean }> {
+    let payload: TwoFactorChallengePayload;
+    try {
+      payload = await this.jwtService.verifyAsync<TwoFactorChallengePayload>(
+        challengeToken,
+      );
+    } catch {
+      throw new UnauthorizedException({
+        code: 'INVALID_CHALLENGE_TOKEN',
+        messageKey: 'auth.errors.invalidChallengeToken',
+      });
+    }
+
+    if (payload.purpose !== '2fa-challenge' || !payload.sub || !payload.jti) {
+      throw new UnauthorizedException({
+        code: 'INVALID_CHALLENGE_TOKEN',
+        messageKey: 'auth.errors.invalidChallengeToken',
+      });
+    }
+
+    const challengeActive = await this.redisSecurity.is2faChallengeActive(
+      payload.jti,
+      payload.sub,
+    );
+    if (!challengeActive) {
+      throw new UnauthorizedException({
+        code: 'INVALID_CHALLENGE_TOKEN',
+        messageKey: 'auth.errors.invalidChallengeToken',
+      });
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+    });
+    if (!user || !user.isActive || !user.totpEnabled || user.role === UserRole.DEMO || !user.email) {
+      return { sent: false };
+    }
+
+    const emailCode = String(randomInt(100000, 1000000));
+    await this.redisSecurity.storeEmailOtpCode(
+      'login',
+      payload.jti,
+      this.crypto.sha256(emailCode),
+      300,
+    );
+
+    const result = await this.mailService.sendTemplatedEmail(
+      user.email,
+      'TWO_FACTOR_ALERT',
+      {
+        username: user.username,
+        displayName: user.displayName,
+        code: emailCode,
+        ipAddress: meta.ipAddress ?? '—',
+        userAgent: meta.userAgent ?? '—',
+      },
+    );
+
+    return { sent: result.sent };
   }
 
   async refresh(

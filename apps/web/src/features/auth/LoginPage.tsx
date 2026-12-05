@@ -69,6 +69,8 @@ export function LoginPage() {
   const [otpModalState, setOtpModalState] =
     useState<CyberGlassModalState>('default');
   const [otpError, setOtpError] = useState<string | null>(null);
+  const [resendingOtp, setResendingOtp] = useState<boolean>(false);
+  const [resendOtpMsg, setResendOtpMsg] = useState<string | null>(null);
   const isVerifyingOtpRef = useRef<boolean>(false);
 
   // Forgot / Reset Password Modal state
@@ -203,7 +205,32 @@ export function LoginPage() {
     setChallengeToken(null);
     setOtpCode('');
     setOtpError(null);
+    setResendOtpMsg(null);
     setOtpModalState('default');
+  };
+
+  const handleResend2faOtp = async (): Promise<void> => {
+    if (!challengeToken || resendingOtp) {
+      return;
+    }
+    setResendingOtp(true);
+    setResendOtpMsg(null);
+    setOtpError(null);
+    try {
+      const res = await apiRequest<{ sent: boolean }>('/auth/resend-2fa', {
+        method: 'POST',
+        body: { challengeToken },
+      });
+      if (res.sent) {
+        setResendOtpMsg(t('auth.codeResent'));
+      } else {
+        setOtpError(t('securityCenter.smtpNotConfigured2fa'));
+      }
+    } catch (error: unknown) {
+      setOtpError(resolveError(error, t('common.errorGeneric')));
+    } finally {
+      setResendingOtp(false);
+    }
   };
 
   const handleOpenForgotModal = (): void => {
@@ -533,6 +560,26 @@ export function LoginPage() {
             >
               <CheckCircle2 size={14} aria-hidden="true" />
               <span>{t('security.verifiedSuccess')}</span>
+            </p>
+          )}
+
+          {otpModalState !== 'verified' && (
+            <button
+              type="button"
+              disabled={resendingOtp || otpModalState === 'verifying'}
+              onClick={() => void handleResend2faOtp()}
+              className="text-xs font-medium text-[var(--fmkal-accent-electric)] hover:underline disabled:opacity-50 cursor-pointer"
+            >
+              {t('auth.resendCode')}
+            </button>
+          )}
+
+          {resendOtpMsg !== null && (
+            <p
+              role="status"
+              className="text-xs text-[var(--fmkal-accent-emerald)] text-center"
+            >
+              {resendOtpMsg}
             </p>
           )}
 

@@ -11,6 +11,7 @@ import {
   History,
   KeyRound,
   Lock,
+  Mail,
   Monitor,
   Shield,
   ShieldAlert,
@@ -68,6 +69,12 @@ export function SecurityCenterPage() {
     useState<CyberGlassModalState>('default');
   const [otpModalError, setOtpModalError] = useState<string | null>(null);
   const [copiedSecret, setCopiedSecret] = useState<boolean>(false);
+  const [disableEmailInfo, setDisableEmailInfo] = useState<{
+    emailSent: boolean;
+    maskedEmail: string;
+  } | null>(null);
+  const [resendingCode, setResendingCode] = useState<boolean>(false);
+  const [resendInfoMsg, setResendInfoMsg] = useState<string | null>(null);
   const isSubmittingOtpRef = useRef<boolean>(false);
 
   // Change password state
@@ -174,11 +181,53 @@ export function SecurityCenterPage() {
     }
     setTwoFactorBannerError(null);
     setTotpSetup(null);
+    setDisableEmailInfo(null);
+    setResendInfoMsg(null);
     setOtpCode('');
     setDisable2faPassword('');
     setOtpModalError(null);
     setOtpModalState('default');
     setTwoFactorMode('disable');
+    void apiRequest<{ emailSent: boolean; maskedEmail: string }>(
+      '/security/2fa/send-disable-code',
+      { method: 'POST' },
+    )
+      .then((info) => setDisableEmailInfo(info))
+      .catch(() => setDisableEmailInfo({ emailSent: false, maskedEmail: '' }));
+  };
+
+  const handleResend2faEmail = async (): Promise<void> => {
+    if (isDemo || !twoFactorMode || resendingCode) {
+      return;
+    }
+    setResendingCode(true);
+    setResendInfoMsg(null);
+    setOtpModalError(null);
+    try {
+      if (twoFactorMode === 'enable') {
+        const setupData = await apiRequest<TotpSetupResponse>(
+          '/security/2fa/setup',
+          { method: 'POST' },
+        );
+        setTotpSetup(setupData);
+        if (setupData.emailSent) {
+          setResendInfoMsg(t('auth.codeResent'));
+        }
+      } else {
+        const info = await apiRequest<{ emailSent: boolean; maskedEmail: string }>(
+          '/security/2fa/send-disable-code',
+          { method: 'POST' },
+        );
+        setDisableEmailInfo(info);
+        if (info.emailSent) {
+          setResendInfoMsg(t('auth.codeResent'));
+        }
+      }
+    } catch (error: unknown) {
+      setOtpModalError(resolveError(error, t('common.errorGeneric')));
+    } finally {
+      setResendingCode(false);
+    }
   };
 
   const handleCloseTwoFactorModal = (): void => {
@@ -187,6 +236,8 @@ export function SecurityCenterPage() {
     }
     setTwoFactorMode(null);
     setTotpSetup(null);
+    setDisableEmailInfo(null);
+    setResendInfoMsg(null);
     setOtpCode('');
     setDisable2faPassword('');
     setOtpModalError(null);
@@ -807,31 +858,74 @@ export function SecurityCenterPage() {
       >
         <div className="flex flex-col gap-5 py-1">
           {twoFactorMode === 'enable' && totpSetup !== null && (
-            <div className="flex flex-col gap-3 rounded-2xl p-4 border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-[var(--fmkal-text-secondary)]">
-                  {t('securityCenter.secretKeyLabel')}
-                </span>
-                <GlassButton
-                  variant="glass"
-                  size="sm"
-                  onClick={() => void handleCopySecret()}
-                  leftIcon={
-                    copiedSecret ? <Check size={13} /> : <Copy size={13} />
-                  }
-                  aria-label={t('securityCenter.secretKeyLabel')}
-                >
-                  {copiedSecret ? t('common.confirm') : t('securityCenter.secretKeyLabel')}
-                </GlassButton>
+            <div className="flex flex-col gap-3">
+              <div
+                className="rounded-2xl p-3.5 border text-xs flex items-start gap-2.5"
+                style={{
+                  background: totpSetup.emailSent
+                    ? 'var(--fmkal-accent-emerald-soft)'
+                    : 'var(--fmkal-accent-warning-soft)',
+                  borderColor: totpSetup.emailSent
+                    ? 'var(--fmkal-accent-emerald)'
+                    : 'var(--fmkal-accent-warning)',
+                  color: 'var(--fmkal-text-primary)',
+                }}
+              >
+                <Mail size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
+                <div className="flex flex-col gap-1">
+                  <span>
+                    {totpSetup.emailSent
+                      ? `${t('securityCenter.emailCodeSent')}${totpSetup.maskedEmail ? ` (${totpSetup.maskedEmail})` : ''}`
+                      : t('securityCenter.smtpNotConfigured2fa')}
+                  </span>
+                </div>
               </div>
 
-              <code className="block w-full rounded-xl px-3 py-2 text-xs font-mono tracking-wider break-all bg-[var(--fmkal-surface-glass-strong)] text-[var(--fmkal-accent-electric)] border border-[var(--fmkal-border-subtle)]">
-                {totpSetup.secret}
-              </code>
+              <details className="rounded-2xl p-3 border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)] text-xs">
+                <summary className="cursor-pointer font-medium text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)] select-none">
+                  {t('securityCenter.secretKeyLabel')}
+                </summary>
+                <div className="mt-3 flex flex-col gap-2.5">
+                  <div className="flex items-center justify-end">
+                    <GlassButton
+                      variant="glass"
+                      size="sm"
+                      onClick={() => void handleCopySecret()}
+                      leftIcon={
+                        copiedSecret ? <Check size={13} /> : <Copy size={13} />
+                      }
+                      aria-label={t('securityCenter.secretKeyLabel')}
+                    >
+                      {copiedSecret ? t('common.confirm') : 'Kopyala'}
+                    </GlassButton>
+                  </div>
+                  <code className="block w-full rounded-xl px-3 py-2 text-xs font-mono tracking-wider break-all bg-[var(--fmkal-surface-glass-strong)] text-[var(--fmkal-accent-electric)] border border-[var(--fmkal-border-subtle)]">
+                    {totpSetup.secret}
+                  </code>
+                </div>
+              </details>
+            </div>
+          )}
 
-              <code className="block w-full rounded-xl px-3 py-2 text-[11px] font-mono break-all text-[var(--fmkal-text-muted)] bg-[var(--fmkal-surface-glass)] border border-[var(--fmkal-border-subtle)]">
-                {totpSetup.otpauthUrl}
-              </code>
+          {twoFactorMode === 'disable' && disableEmailInfo !== null && (
+            <div
+              className="rounded-2xl p-3.5 border text-xs flex items-start gap-2.5"
+              style={{
+                background: disableEmailInfo.emailSent
+                  ? 'var(--fmkal-accent-emerald-soft)'
+                  : 'var(--fmkal-accent-warning-soft)',
+                borderColor: disableEmailInfo.emailSent
+                  ? 'var(--fmkal-accent-emerald)'
+                  : 'var(--fmkal-accent-warning)',
+                color: 'var(--fmkal-text-primary)',
+              }}
+            >
+              <Mail size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                {disableEmailInfo.emailSent
+                  ? `${t('securityCenter.emailCodeSent')}${disableEmailInfo.maskedEmail ? ` (${disableEmailInfo.maskedEmail})` : ''}`
+                  : t('securityCenter.smtpNotConfigured2fa')}
+              </span>
             </div>
           )}
 
@@ -905,6 +999,26 @@ export function SecurityCenterPage() {
               >
                 <CheckCircle2 size={14} aria-hidden="true" />
                 <span>{t('security.verifiedSuccess')}</span>
+              </p>
+            )}
+
+            {otpModalState !== 'verified' && (
+              <button
+                type="button"
+                disabled={resendingCode || otpModalState === 'verifying'}
+                onClick={() => void handleResend2faEmail()}
+                className="text-xs font-medium text-[var(--fmkal-accent-electric)] hover:underline disabled:opacity-50 cursor-pointer"
+              >
+                {t('auth.resendCode')}
+              </button>
+            )}
+
+            {resendInfoMsg !== null && (
+              <p
+                role="status"
+                className="text-xs text-[var(--fmkal-accent-emerald)] text-center"
+              >
+                {resendInfoMsg}
               </p>
             )}
 

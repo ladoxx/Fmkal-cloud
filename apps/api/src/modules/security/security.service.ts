@@ -12,10 +12,12 @@ import {
   type SessionInfo,
   type TotpSetupResponse,
 } from '@fmkal/shared';
+import { randomInt } from 'crypto';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RedisSecurityService } from '../../common/redis-security.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { CryptoService } from './crypto.service';
+import { MailService } from './mail.service';
 
 export interface SecurityRequestMeta {
   ipAddress: string | null;
@@ -41,6 +43,7 @@ export class SecurityService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly crypto: CryptoService,
+    private readonly mailService: MailService,
     private readonly redisSecurity: RedisSecurityService,
   ) {}
 
@@ -220,12 +223,21 @@ export class SecurityService {
     return { changed: true };
   }
 
-  async setupTotp(currentUser: AuthenticatedUser): Promise<TotpSetupResponse> {
+  async setupTotp(
+    currentUser: AuthenticatedUser,
+    meta?: SecurityRequestMeta,
+  ): Promise<TotpSetupResponse> {
     this.assertNotDemo(currentUser);
 
     const user = await this.prisma.user.findUnique({
       where: { id: currentUser.sub },
-      select: { id: true, email: true, totpEnabled: true },
+      select: {
+        id: true,
+        username: true,
+        displayName: true,
+        email: true,
+        totpEnabled: true,
+      },
     });
 
     if (!user) {
@@ -258,7 +270,105 @@ export class SecurityService {
       },
     });
 
-    return { secret, otpauthUrl };
+    const emailCode = String(randomInt(100000, 1000000));
+    await this.redisSecurity.storeEmailOtpCode(
+      'setup',
+      user.id,
+      this.crypto.sha256(emailCode),
+      600,
+    );
+
+    let emailSent = false;
+    if (user.email) {
+      try {
+        const res = await this.mailService.sendTemplatedEmail(
+          user.email,
+          'TWO_FACTOR_ALERT',
+          {
+            username: user.username,
+            displayName: user.displayName,
+            code: emailCode,
+            ipAddress: meta?.ipAddress ?? '—',
+            userAgent: meta?.userAgent ?? '—',
+          },
+        );
+        emailSent = res.sent;
+      } catch {
+        emailSent = false;
+      }
+    }
+
+    return {
+      secret,
+      otpauthUrl,
+      emailSent,
+      maskedEmail: this.maskEmail(user.email),
+    };
+  }
+
+  async sendDisable2faCode(
+    currentUser: AuthenticatedUser,
+    meta?: SecurityRequestMeta,
+  ): Promise<{ emailSent: boolean; maskedEmail: string }> {
+    this.assertNotDemo(currentUser);
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: currentUser.sub },
+      select: {
+        id: true,
+        username: true,
+        displayName: true,
+        email: true,
+        totpEnabled: true,
+      },
+    });
+
+    if (!user) {
+      throw new UnauthorizedException({
+        code: 'UNAUTHORIZED',
+        messageKey: 'auth.errors.unauthorized',
+      });
+    }
+
+    if (!user.totpEnabled) {
+      throw new BadRequestException({
+        code: 'TOTP_NOT_ENABLED',
+        messageKey: 'security.errors.totpNotEnabled',
+      });
+    }
+
+    const emailCode = String(randomInt(100000, 1000000));
+    await this.redisSecurity.storeEmailOtpCode(
+      'disable',
+      user.id,
+      this.crypto.sha256(emailCode),
+      600,
+    );
+
+    let emailSent = false;
+    if (user.email) {
+      try {
+        const res = await this.mailService.sendTemplatedEmail(
+          user.email,
+          'TWO_FACTOR_ALERT',
+          {
+            username: user.username,
+            displayName: user.displayName,
+            code: emailCode,
+            ipAddress: meta?.ipAddress ?? '—',
+            userAgent: meta?.userAgent ?? '—',
+          },
+        );
+        emailSent = res.sent;
+      } catch {
+        emailSent = false;
+      }
+    }
+
+    return {
+      emailSent,
+      maskedEmail: this.maskEmail(user.email),
+    };
   }
 
   async enableTotp(
@@ -287,31 +397,32 @@ export class SecurityService {
       });
     }
 
-    if (!user.totpSecretEnc) {
-      throw new BadRequestException({
-        code: 'TOTP_NOT_INITIALIZED',
-        messageKey: 'security.errors.totpNotInitialized',
-      });
-    }
-
-    let decryptedSecret: string;
-    try {
-      decryptedSecret = this.crypto.decryptText(user.totpSecretEnc);
-    } catch {
-      throw new BadRequestException({
-        code: 'TOTP_NOT_INITIALIZED',
-        messageKey: 'security.errors.totpNotInitialized',
-      });
-    }
-
-    const matchedStep = this.crypto.verifyTotpCodeWithStep(
-      decryptedSecret,
-      code,
+    const normalizedCode = code.trim();
+    let verified = await this.redisSecurity.verifyAndConsumeEmailOtpCode(
+      'setup',
+      user.id,
+      this.crypto.sha256(normalizedCode),
     );
-    if (
-      matchedStep === null ||
-      !(await this.redisSecurity.consumeTotpStep(user.id, matchedStep))
-    ) {
+
+    if (!verified && user.totpSecretEnc) {
+      try {
+        const decryptedSecret = this.crypto.decryptText(user.totpSecretEnc);
+        const matchedStep = this.crypto.verifyTotpCodeWithStep(
+          decryptedSecret,
+          normalizedCode,
+        );
+        if (
+          matchedStep !== null &&
+          (await this.redisSecurity.consumeTotpStep(user.id, matchedStep))
+        ) {
+          verified = true;
+        }
+      } catch {
+        verified = false;
+      }
+    }
+
+    if (!verified) {
       throw new UnauthorizedException({
         code: 'INVALID_2FA_CODE',
         messageKey: 'auth.errors.invalid2faCode',
@@ -388,24 +499,32 @@ export class SecurityService {
       });
     }
 
-    let decryptedSecret: string;
-    try {
-      decryptedSecret = this.crypto.decryptText(user.totpSecretEnc);
-    } catch {
-      throw new UnauthorizedException({
-        code: 'INVALID_2FA_CODE',
-        messageKey: 'auth.errors.invalid2faCode',
-      });
+    const normalizedCode = code.trim();
+    let verified = await this.redisSecurity.verifyAndConsumeEmailOtpCode(
+      'disable',
+      user.id,
+      this.crypto.sha256(normalizedCode),
+    );
+
+    if (!verified && user.totpSecretEnc) {
+      try {
+        const decryptedSecret = this.crypto.decryptText(user.totpSecretEnc);
+        const matchedStep = this.crypto.verifyTotpCodeWithStep(
+          decryptedSecret,
+          normalizedCode,
+        );
+        if (
+          matchedStep !== null &&
+          (await this.redisSecurity.consumeTotpStep(user.id, matchedStep))
+        ) {
+          verified = true;
+        }
+      } catch {
+        verified = false;
+      }
     }
 
-    const matchedStep = this.crypto.verifyTotpCodeWithStep(
-      decryptedSecret,
-      code,
-    );
-    if (
-      matchedStep === null ||
-      !(await this.redisSecurity.consumeTotpStep(user.id, matchedStep))
-    ) {
+    if (!verified) {
       throw new UnauthorizedException({
         code: 'INVALID_2FA_CODE',
         messageKey: 'auth.errors.invalid2faCode',
@@ -433,6 +552,18 @@ export class SecurityService {
     ]);
 
     return { totpEnabled: false };
+  }
+
+  private maskEmail(email: string): string {
+    const trimmed = (email || '').trim();
+    const atIdx = trimmed.indexOf('@');
+    if (atIdx <= 1) {
+      return trimmed;
+    }
+    const local = trimmed.slice(0, atIdx);
+    const domain = trimmed.slice(atIdx);
+    const visible = local.slice(0, Math.min(2, local.length));
+    return `${visible}***${domain}`;
   }
 
   private assertNotDemo(currentUser: AuthenticatedUser): void {

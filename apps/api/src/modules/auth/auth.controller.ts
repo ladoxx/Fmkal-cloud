@@ -25,6 +25,7 @@ import {
 import {
   ForgotPasswordDto,
   LoginDto,
+  Resend2faDto,
   ResetPasswordDto,
   Verify2faDto,
 } from './dto/auth.dto';
@@ -85,6 +86,24 @@ export class AuthController {
     return {
       success: true,
       data: result.response,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('resend-2fa')
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { ttl: 60_000, limit: 3 } })
+  async resend2fa(
+    @Body() dto: Resend2faDto,
+    @Req() req: Request,
+  ): Promise<ApiResponse<{ sent: boolean }>> {
+    const data = await this.authService.resend2faCode(
+      dto.challengeToken,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
       timestamp: new Date().toISOString(),
     };
   }
