@@ -10,10 +10,13 @@ import {
   DEMO_QUOTA_BYTES,
   DeviceStatus,
   DeviceStorageMode,
+  SUBSCRIPTION_PLANS,
   StoragePoolType,
+  SubscriptionPlan,
   SyncConflictPolicy,
   UserRole,
   type AdminAuditLogItemDto,
+  type AdminBillingOverviewDto,
   type AdminGroupDto,
   type AdminSessionItemDto,
   type AdminSystemSettingsDto,
@@ -102,6 +105,17 @@ export class AdminService {
       });
     }
 
+    if (
+      dto.subscriptionPlan !== undefined &&
+      dto.subscriptionPlan !== SubscriptionPlan.FREE &&
+      actor.role !== UserRole.SUPER_ADMIN
+    ) {
+      throw new ForbiddenException({
+        code: 'SUPER_ADMIN_ONLY_BILLING',
+        messageKey: 'errors.forbidden',
+      });
+    }
+
     const passwordHash = await this.crypto.hashSecret(dto.password);
     const quotaBytes =
       dto.role === UserRole.DEMO
@@ -176,6 +190,16 @@ export class AdminService {
       });
     }
 
+    if (
+      dto.subscriptionPlan !== undefined &&
+      actor.role !== UserRole.SUPER_ADMIN
+    ) {
+      throw new ForbiddenException({
+        code: 'SUPER_ADMIN_ONLY_BILLING',
+        messageKey: 'errors.forbidden',
+      });
+    }
+
     const nextRole = dto.role ?? (target.role as UserRole);
     let nextQuotaBytes: bigint | null | undefined = undefined;
     if (nextRole === UserRole.DEMO) {
@@ -205,6 +229,33 @@ export class AdminService {
       },
     });
 
+    if (
+      dto.subscriptionPlan !== undefined &&
+      dto.subscriptionPlan !== SubscriptionPlan.FAMILY &&
+      target.subscriptionPlan === SubscriptionPlan.FAMILY
+    ) {
+      const oldMembers = await this.prisma.user.findMany({
+        where: { familyOwnerId: target.id },
+        select: { id: true },
+      });
+      await this.prisma.user.updateMany({
+        where: { familyOwnerId: target.id },
+        data: { familyOwnerId: null },
+      });
+      await this.prisma.familyInvite.updateMany({
+        where: { ownerId: target.id, status: 'PENDING' },
+        data: { status: 'CANCELLED', respondedAt: new Date() },
+      });
+      if (target.familySharedGroupId && oldMembers.length > 0) {
+        await this.prisma.groupMember.deleteMany({
+          where: {
+            groupId: target.familySharedGroupId,
+            userId: { in: oldMembers.map((m) => m.id) },
+          },
+        });
+      }
+    }
+
     if (dto.isActive === false) {
       await this.prisma.session.updateMany({
         where: { userId: target.id, revokedAt: null },
@@ -222,6 +273,7 @@ export class AdminService {
         username: updated.username,
         role: updated.role,
         isActive: updated.isActive,
+        subscriptionPlan: updated.subscriptionPlan,
       },
     );
 
@@ -1272,6 +1324,172 @@ export class AdminService {
     );
 
     return { updated: true };
+  }
+
+  // ==========================================================================
+  // SUBSCRIPTIONS & BILLING OVERVIEW (SUPER ADMIN ONLY)
+  // ==========================================================================
+
+  async getBillingOverview(): Promise<AdminBillingOverviewDto> {
+    const [grouped, familyOwnersCount, pendingRequests] = await Promise.all([
+      this.prisma.user.groupBy({
+        by: ['subscriptionPlan'],
+        where: { role: { not: 'DEMO' }, isActive: true },
+        _count: { _all: true },
+      }),
+      this.prisma.user.count({
+        where: {
+          subscriptionPlan: 'FAMILY',
+          familyOwnerId: null,
+          isActive: true,
+        },
+      }),
+      this.prisma.planUpgradeRequest.findMany({
+        where: { status: 'PENDING' },
+        include: {
+          user: {
+            select: { username: true, displayName: true, email: true },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ]);
+
+    const countsByPlan: Record<SubscriptionPlan, number> = {
+      [SubscriptionPlan.FREE]: 0,
+      [SubscriptionPlan.PLUS]: 0,
+      [SubscriptionPlan.PRO]: 0,
+      [SubscriptionPlan.FAMILY]: 0,
+    };
+
+    for (const row of grouped) {
+      const plan = row.subscriptionPlan as SubscriptionPlan;
+      if (plan in countsByPlan) {
+        countsByPlan[plan] = row._count._all;
+      }
+    }
+
+    const estimatedMonthlyRevenueKrw =
+      countsByPlan[SubscriptionPlan.PLUS] *
+        SUBSCRIPTION_PLANS[SubscriptionPlan.PLUS].monthlyPriceKrw +
+      countsByPlan[SubscriptionPlan.PRO] *
+        SUBSCRIPTION_PLANS[SubscriptionPlan.PRO].monthlyPriceKrw +
+      familyOwnersCount *
+        SUBSCRIPTION_PLANS[SubscriptionPlan.FAMILY].monthlyPriceKrw;
+
+    return {
+      countsByPlan,
+      estimatedMonthlyRevenueKrw,
+      activeFamilyGroupsCount: familyOwnersCount,
+      pendingUpgradeRequests: pendingRequests.map((r) => ({
+        id: r.id,
+        userId: r.userId,
+        username: r.user.username,
+        displayName: r.user.displayName,
+        email: r.user.email,
+        currentPlan: r.currentPlan as SubscriptionPlan,
+        requestedPlan: r.requestedPlan as SubscriptionPlan,
+        note: r.note,
+        status: r.status as 'PENDING',
+        reviewedAt: r.reviewedAt ? r.reviewedAt.toISOString() : null,
+        createdAt: r.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  async approveUpgradeRequest(
+    actor: AuthenticatedUser,
+    requestId: string,
+    meta: AdminRequestMeta,
+  ): Promise<{ approved: boolean; id: string }> {
+    const req = await this.prisma.planUpgradeRequest.findUnique({
+      where: { id: requestId },
+      include: { user: { select: { id: true, username: true } } },
+    });
+
+    if (!req || req.status !== 'PENDING') {
+      throw new NotFoundException({
+        code: 'UPGRADE_REQUEST_NOT_FOUND',
+        messageKey: 'errors.notFound',
+      });
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.planUpgradeRequest.update({
+        where: { id: req.id },
+        data: {
+          status: 'APPROVED',
+          reviewedById: actor.sub,
+          reviewedAt: new Date(),
+        },
+      });
+
+      await tx.user.update({
+        where: { id: req.userId },
+        data: {
+          subscriptionPlan: req.requestedPlan,
+          subscriptionUpdatedAt: new Date(),
+          familyOwnerId: null,
+        },
+      });
+    });
+
+    await this.writeAudit(
+      actor,
+      'ADMIN_UPGRADE_REQUEST_APPROVED',
+      'User',
+      req.userId,
+      meta,
+      {
+        requestId: req.id,
+        username: req.user.username,
+        requestedPlan: req.requestedPlan,
+      },
+    );
+
+    return { approved: true, id: req.id };
+  }
+
+  async rejectUpgradeRequest(
+    actor: AuthenticatedUser,
+    requestId: string,
+    meta: AdminRequestMeta,
+  ): Promise<{ rejected: boolean; id: string }> {
+    const req = await this.prisma.planUpgradeRequest.findUnique({
+      where: { id: requestId },
+      include: { user: { select: { id: true, username: true } } },
+    });
+
+    if (!req || req.status !== 'PENDING') {
+      throw new NotFoundException({
+        code: 'UPGRADE_REQUEST_NOT_FOUND',
+        messageKey: 'errors.notFound',
+      });
+    }
+
+    await this.prisma.planUpgradeRequest.update({
+      where: { id: req.id },
+      data: {
+        status: 'REJECTED',
+        reviewedById: actor.sub,
+        reviewedAt: new Date(),
+      },
+    });
+
+    await this.writeAudit(
+      actor,
+      'ADMIN_UPGRADE_REQUEST_REJECTED',
+      'User',
+      req.userId,
+      meta,
+      {
+        requestId: req.id,
+        username: req.user.username,
+        requestedPlan: req.requestedPlan,
+      },
+    );
+
+    return { rejected: true, id: req.id };
   }
 
   // ==========================================================================

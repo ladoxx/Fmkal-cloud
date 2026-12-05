@@ -98,6 +98,15 @@ export class SyncService {
     this.assertNotDemo(currentUser);
     await this.billingService.assertCanUseAutoSync(currentUser.sub);
 
+    const conflictPolicy = dto.conflictPolicy ?? SyncConflictPolicy.KEEP_BOTH;
+    if (conflictPolicy !== SyncConflictPolicy.KEEP_BOTH) {
+      await this.billingService.assertFeature(
+        currentUser.sub,
+        'advancedConflictManagement',
+        'billing.errors.advancedConflictRequired',
+      );
+    }
+
     const name = dto.name.trim();
     if (!name) {
       throw new BadRequestException({

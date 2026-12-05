@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Code2,
+  Crown,
   Eye,
   FlaskConical,
   HardDrive,
@@ -41,6 +42,7 @@ import {
 } from '@fmkal/shared';
 import type {
   AdminAuditLogItemDto,
+  AdminBillingOverviewDto,
   AdminGroupDto,
   AdminSessionItemDto,
   AdminSystemSettingsDto,
@@ -65,12 +67,14 @@ import { isApiError } from '../../lib/apiClient';
 import { useAuth } from '../../stores/authStore';
 import {
   addGroupMember,
+  approveAdminUpgradeRequest,
   createAdminGroup,
   createAdminUser,
   createStoragePool,
   deleteAdminGroup,
   deleteAdminUser,
   deleteAdminV2Share,
+  getAdminBillingOverview,
   getAdminSettings,
   getAdminV2Overview,
   getDemoStatus,
@@ -84,6 +88,7 @@ import {
   listAdminUsers,
   listStoragePools,
   provisionDemo,
+  rejectAdminUpgradeRequest,
   removeGroupMember,
   resetDemoNow,
   resetEmailTemplate,
@@ -100,6 +105,7 @@ import {
 
 export type AdminTab =
   | 'users'
+  | 'billing'
   | 'groups'
   | 'storage'
   | 'devices-v2'
@@ -214,6 +220,8 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
   const [demoStatus, setDemoStatus] = useState<DemoStatusDto | null>(null);
   const [settings, setSettings] = useState<AdminSystemSettingsDto | null>(null);
   const [v2Overview, setV2Overview] = useState<AdminV2OverviewDto | null>(null);
+  const [billingOverview, setBillingOverview] =
+    useState<AdminBillingOverviewDto | null>(null);
   const [smtpConfig, setSmtpConfig] = useState<SmtpConfigDto | null>(null);
   const [systemHealth, setSystemHealth] = useState<SystemHealthStatus | null>(
     null,
@@ -370,6 +378,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         demoData,
         settingsData,
         v2OverviewData,
+        billingOverviewData,
         smtpData,
         templatesData,
       ] = await Promise.all([
@@ -382,6 +391,9 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         getDemoStatus(),
         getAdminSettings(),
         getAdminV2Overview(),
+        isSuperAdmin
+          ? getAdminBillingOverview().catch(() => null)
+          : Promise.resolve(null),
         isSuperAdmin ? getSmtpConfig() : Promise.resolve(null),
         isSuperAdmin ? getEmailTemplates() : Promise.resolve([]),
       ]);
@@ -395,6 +407,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
       setDemoStatus(demoData);
       setSettings(settingsData);
       setV2Overview(v2OverviewData);
+      setBillingOverview(billingOverviewData);
       setSiteName(settingsData.siteName);
       setMaintenanceMode(settingsData.maintenanceMode);
       setDemoIntervalMin(String(settingsData.demoResetIntervalMin));
@@ -543,7 +556,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
     target: AdminUserItemDto,
     nextPlan: SubscriptionPlan,
   ): void => {
-    if (nextPlan === target.subscriptionPlan) return;
+    if (!isSuperAdmin || nextPlan === target.subscriptionPlan) return;
     runAdminMutation(async (pin) => {
       setBusyId(target.id);
       try {
@@ -553,6 +566,32 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         setBusyId(null);
       }
     });
+  };
+
+  const handleApproveUpgrade = async (requestId: string): Promise<void> => {
+    setBusyId(`upgrade-${requestId}`);
+    setBannerError(null);
+    try {
+      await approveAdminUpgradeRequest(requestId);
+      await loadAll();
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRejectUpgrade = async (requestId: string): Promise<void> => {
+    setBusyId(`upgrade-${requestId}`);
+    setBannerError(null);
+    try {
+      await rejectAdminUpgradeRequest(requestId);
+      await loadAll();
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleDeleteUser = (target: AdminUserItemDto): void => {
@@ -970,10 +1009,14 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
               )}
 
               {isMismatch && (
-                <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium bg-[var(--fmkal-accent-danger-soft)] text-[var(--fmkal-accent-danger)] border border-[var(--fmkal-accent-danger)]/40">
+                <button
+                  type="button"
+                  onClick={() => window.location.reload()}
+                  className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium bg-[var(--fmkal-accent-danger-soft)] text-[var(--fmkal-accent-danger)] border border-[var(--fmkal-accent-danger)]/40 hover:opacity-90 cursor-pointer"
+                >
                   <AlertTriangle size={12} aria-hidden="true" />
                   {t('admin.versionMismatch')}
-                </span>
+                </button>
               )}
 
               <button
@@ -1009,6 +1052,19 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                 label: t('admin.usersTab'),
                 icon: <Users size={14} />,
               },
+              ...(isSuperAdmin
+                ? [
+                    {
+                      id: 'billing' as const,
+                      label:
+                        billingOverview &&
+                        billingOverview.pendingUpgradeRequests.length > 0
+                          ? `${t('admin.billingTab')} (${billingOverview.pendingUpgradeRequests.length})`
+                          : t('admin.billingTab'),
+                      icon: <Crown size={14} />,
+                    },
+                  ]
+                : []),
               {
                 id: 'groups',
                 label: t('admin.groupsTab'),
@@ -1227,7 +1283,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                           </span>
                         </td>
                         <td className="py-3 px-4">
-                          {isRowSuperAdmin ? (
+                          {isRowSuperAdmin || !isSuperAdmin ? (
                             <span className="px-2.5 py-0.5 rounded-full text-xs font-medium bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]">
                               {item.subscriptionPlan}
                             </span>
@@ -1317,6 +1373,156 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                 </tbody>
               </table>
             </div>
+          </AmbientGlowCard>
+        </div>
+      ) : activeTab === 'billing' && isSuperAdmin ? (
+        <div className="flex flex-col gap-5">
+          {/* KPI Summary Row */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <AmbientGlowCard glow="cyan" padding="md">
+              <div className="text-xs text-[var(--fmkal-text-muted)]">
+                {t('admin.billing.estimatedMrr')}
+              </div>
+              <div className="text-2xl font-bold text-[var(--fmkal-text-primary)] mt-1">
+                ₩
+                {(
+                  billingOverview?.estimatedMonthlyRevenueKrw ?? 0
+                ).toLocaleString('ko-KR')}
+              </div>
+            </AmbientGlowCard>
+
+            <AmbientGlowCard glow="emerald" padding="md">
+              <div className="text-xs text-[var(--fmkal-text-muted)]">
+                {t('admin.billing.paidSubscribers')}
+              </div>
+              <div className="text-2xl font-bold text-[var(--fmkal-text-primary)] mt-1">
+                {(billingOverview?.countsByPlan[SubscriptionPlan.PLUS] ?? 0) +
+                  (billingOverview?.countsByPlan[SubscriptionPlan.PRO] ?? 0) +
+                  (billingOverview?.activeFamilyGroupsCount ?? 0)}
+              </div>
+            </AmbientGlowCard>
+
+            <AmbientGlowCard glow="purple" padding="md">
+              <div className="text-xs text-[var(--fmkal-text-muted)]">
+                {t('admin.billing.activeFamilyGroups')}
+              </div>
+              <div className="text-2xl font-bold text-[var(--fmkal-text-primary)] mt-1">
+                {billingOverview?.activeFamilyGroupsCount ?? 0}
+              </div>
+            </AmbientGlowCard>
+
+            <AmbientGlowCard glow="amber" padding="md">
+              <div className="text-xs text-[var(--fmkal-text-muted)]">
+                {t('admin.billing.pendingRequests')}
+              </div>
+              <div className="text-2xl font-bold text-[var(--fmkal-text-primary)] mt-1">
+                {billingOverview?.pendingUpgradeRequests.length ?? 0}
+              </div>
+            </AmbientGlowCard>
+          </div>
+
+          {/* Plan Distribution */}
+          <AmbientGlowCard glow="blue" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-3">
+              {t('admin.billing.planDistribution')}
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {(
+                [
+                  { id: SubscriptionPlan.FREE, label: 'Free (₩0)' },
+                  { id: SubscriptionPlan.PLUS, label: 'Plus (₩4,900)' },
+                  { id: SubscriptionPlan.PRO, label: 'Pro (₩9,900)' },
+                  { id: SubscriptionPlan.FAMILY, label: 'Family (₩19,900)' },
+                ] as const
+              ).map((entry) => (
+                <div
+                  key={entry.id}
+                  className="rounded-xl p-3 border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)]"
+                >
+                  <div className="text-xs text-[var(--fmkal-text-muted)]">
+                    {entry.label}
+                  </div>
+                  <div className="text-xl font-bold text-[var(--fmkal-text-primary)] mt-1">
+                    {billingOverview?.countsByPlan[entry.id] ?? 0}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </AmbientGlowCard>
+
+          {/* Pending Upgrade Requests */}
+          <AmbientGlowCard glow="purple" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-3">
+              {t('admin.billing.pendingRequestsTitle')} (
+              {billingOverview?.pendingUpgradeRequests.length ?? 0})
+            </h2>
+            {!billingOverview ||
+            billingOverview.pendingUpgradeRequests.length === 0 ? (
+              <p className="py-6 text-center text-xs text-[var(--fmkal-text-secondary)]">
+                {t('admin.billing.noPendingRequests')}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--fmkal-surface-divider)] text-[var(--fmkal-text-muted)]">
+                      <th className="py-2 pr-3">{t('admin.displayName')}</th>
+                      <th className="py-2 px-3">
+                        {t('admin.billing.currentToRequested')}
+                      </th>
+                      <th className="py-2 px-3">{t('billing.upgradeNoteLabel')}</th>
+                      <th className="py-2 px-3">{t('admin.billing.requestedAt')}</th>
+                      <th className="py-2 pl-3 text-right">
+                        {t('files.actionsColumn')}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--fmkal-surface-divider)]">
+                    {billingOverview.pendingUpgradeRequests.map((req) => (
+                      <tr key={req.id}>
+                        <td className="py-2.5 pr-3">
+                          <div className="font-medium text-[var(--fmkal-text-primary)]">
+                            {req.displayName}
+                          </div>
+                          <div className="text-[var(--fmkal-text-muted)]">
+                            @{req.username} · {req.email}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold text-[var(--fmkal-cyber-electric)]">
+                          {req.currentPlan} → {req.requestedPlan}
+                        </td>
+                        <td className="py-2.5 px-3 text-[var(--fmkal-text-secondary)] max-w-[240px] truncate">
+                          {req.note || '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-[var(--fmkal-text-secondary)] whitespace-nowrap">
+                          {formatDateTime(req.createdAt)}
+                        </td>
+                        <td className="py-2.5 pl-3 text-right">
+                          <div className="flex items-center justify-end gap-2">
+                            <GlassButton
+                              variant="emerald"
+                              size="sm"
+                              loading={busyId === `upgrade-${req.id}`}
+                              onClick={() => void handleApproveUpgrade(req.id)}
+                            >
+                              {t('admin.billing.approve')}
+                            </GlassButton>
+                            <GlassButton
+                              variant="danger"
+                              size="sm"
+                              loading={busyId === `upgrade-${req.id}`}
+                              onClick={() => void handleRejectUpgrade(req.id)}
+                            >
+                              {t('admin.billing.reject')}
+                            </GlassButton>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </AmbientGlowCard>
         </div>
       ) : activeTab === 'groups' ? (

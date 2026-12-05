@@ -471,6 +471,9 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
+    // Re-verify plan device limit right before persisting to prevent pairing-code TOCTOU bypass
+    await this.billingService.assertCanAddDevice(owner.id);
+
     let device: StorageDeviceWithRoots;
     try {
       device = await this.prisma.storageDevice.create({
@@ -1625,6 +1628,18 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
     const fileName = segments[segments.length - 1] ?? 'download';
 
     const rawPassword = dto.password?.trim() ?? '';
+    const usesAdvancedShareControls =
+      rawPassword.length > 0 ||
+      dto.expiresInHours !== undefined ||
+      dto.maxDownloads !== undefined;
+    if (usesAdvancedShareControls) {
+      await this.billingService.assertFeature(
+        currentUser.sub,
+        'advancedSharing',
+        'billing.errors.advancedSharingRequired',
+      );
+    }
+
     const passwordHash = rawPassword
       ? await this.crypto.hashSecret(rawPassword)
       : null;
@@ -2363,6 +2378,13 @@ export class DevicesService implements OnModuleInit, OnModuleDestroy {
         isReadOnly: root.isReadOnly,
       };
     }
+
+    // AUTO placement engine is a Pro / Family feature (SUPER_ADMIN exempt)
+    await this.billingService.assertFeature(
+      ownerId,
+      'autoStoragePlacement',
+      'billing.errors.autoPlacementRequired',
+    );
 
     const devices = await this.prisma.storageDevice.findMany({
       where: {

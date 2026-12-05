@@ -3,6 +3,7 @@ import type { FileItemDto, FileVersionDto } from '@fmkal/shared';
 import type { FileItem, FileVersion } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import { BillingService } from '../billing/billing.service';
 import { StorageEngineService } from '../storage/storage-engine.service';
 
 @Injectable()
@@ -10,6 +11,7 @@ export class VersionsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly storageEngine: StorageEngineService,
+    private readonly billingService: BillingService,
   ) {}
 
   toVersionDto(version: FileVersion): FileVersionDto {
@@ -45,6 +47,12 @@ export class VersionsService {
     user: AuthenticatedUser,
     fileId: string,
   ): Promise<FileVersionDto[]> {
+    await this.billingService.assertFeature(
+      user.sub,
+      'fileVersionHistory',
+      'billing.errors.versionHistoryRequired',
+    );
+
     const file = await this.prisma.fileItem.findFirst({
       where: {
         id: fileId,
@@ -73,6 +81,12 @@ export class VersionsService {
     user: AuthenticatedUser,
     versionId: string,
   ): Promise<FileItemDto> {
+    await this.billingService.assertFeature(
+      user.sub,
+      'fileVersionHistory',
+      'billing.errors.versionHistoryRequired',
+    );
+
     const version = await this.prisma.fileVersion.findUnique({
       where: { id: versionId },
       include: { file: true },

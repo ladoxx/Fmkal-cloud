@@ -1,5 +1,6 @@
 import type {
   AdminAuditLogItemDto,
+  AdminBillingOverviewDto,
   AdminCreateStoragePoolRequest,
   AdminCreateUserRequest,
   AdminGroupDto,
@@ -327,4 +328,28 @@ export async function getSystemHealth(): Promise<SystemHealthStatus> {
     method: 'GET',
     skipAuthRefresh: true,
   });
+}
+
+export async function getAdminBillingOverview(): Promise<AdminBillingOverviewDto> {
+  return apiRequest<AdminBillingOverviewDto>('/admin/billing/overview', {
+    method: 'GET',
+  });
+}
+
+export async function approveAdminUpgradeRequest(
+  requestId: string,
+): Promise<{ approved: boolean; id: string }> {
+  return apiRequest<{ approved: boolean; id: string }>(
+    `/admin/billing/upgrade-requests/${encodeURIComponent(requestId)}/approve`,
+    { method: 'POST' },
+  );
+}
+
+export async function rejectAdminUpgradeRequest(
+  requestId: string,
+): Promise<{ rejected: boolean; id: string }> {
+  return apiRequest<{ rejected: boolean; id: string }>(
+    `/admin/billing/upgrade-requests/${encodeURIComponent(requestId)}/reject`,
+    { method: 'POST' },
+  );
 }

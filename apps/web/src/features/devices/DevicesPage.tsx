@@ -714,7 +714,10 @@ export function DevicesPage() {
                   {t('devices.title')}
                 </h1>
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-[var(--fmkal-accent-electric-soft)] border border-[var(--fmkal-accent-electric)]/30 text-[var(--fmkal-accent-electric)]">
-                  FMKAL Cloud v2.0.1.0
+                  FMKAL Cloud v
+                  {typeof __FMKAL_APP_VERSION__ === 'string'
+                    ? __FMKAL_APP_VERSION__
+                    : '2.0.0.0'}
                 </span>
               </div>
               <p className="mt-1 text-sm text-[var(--fmkal-text-secondary)]">

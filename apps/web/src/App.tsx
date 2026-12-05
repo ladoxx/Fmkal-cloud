@@ -339,12 +339,14 @@ export function App() {
   };
 
   const dockActiveNav =
-    activeNav === 'calendar' ||
-    activeNav === 'tasks' ||
-    activeNav === 'bookmarks' ||
-    activeNav === 'clipboard'
-      ? 'notes'
-      : activeNav;
+    activeNav === 'settings' && controlHubTab === 'billing'
+      ? 'billing'
+      : activeNav === 'calendar' ||
+          activeNav === 'tasks' ||
+          activeNav === 'bookmarks' ||
+          activeNav === 'clipboard'
+        ? 'notes'
+        : activeNav;
 
   // Streamlined 3-group left dock: Core Media & Storage | Workspace & Collab | Security & Control
   const navItems: FloatingDockNavItem[] = [
@@ -370,7 +372,6 @@ export function App() {
     { id: 'files', label: t('nav.files'), icon: <FolderKanban size={18} /> },
     { id: 'devices', label: t('nav.devices'), icon: <Laptop size={18} /> },
     { id: 'photos', label: t('nav.photos'), icon: <Image size={18} /> },
-    { id: 'ebooks', label: t('nav.ebooks'), icon: <BookOpen size={18} /> },
   ] as const;
 
   const usedBytesNum = Number(user.usedBytes) || 0;

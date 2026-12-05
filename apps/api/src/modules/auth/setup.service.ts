@@ -188,6 +188,8 @@ export class SetupService implements OnModuleInit {
           displayName,
           passwordHash,
           role: 'SUPER_ADMIN',
+          subscriptionPlan: 'FAMILY',
+          subscriptionUpdatedAt: new Date(),
           quotaBytes: null,
           isActive: true,
         },
@@ -281,6 +283,7 @@ export class SetupService implements OnModuleInit {
       themeId: user.themeId,
       discoveryPolicy: user.discoveryPolicy as ShareDiscoveryPolicy,
       enabledModules: user.enabledModules,
+      subscriptionPlan: user.subscriptionPlan as AuthUserProfile['subscriptionPlan'],
       lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
     };
   }

@@ -1,5 +1,6 @@
 import type {
   AddFamilyMemberRequest,
+  CreatePlanUpgradeRequest,
   FamilyPlanOverviewDto,
   SelectSubscriptionPlanRequest,
   SubscriptionPlan,
@@ -31,19 +32,75 @@ export async function selectSubscriptionPlan(
   });
 }
 
+export async function createPlanUpgradeRequest(
+  requestedPlan: SubscriptionPlan,
+  note?: string,
+): Promise<UserSubscriptionSummaryDto> {
+  const payload: CreatePlanUpgradeRequest = {
+    requestedPlan,
+    ...(note?.trim() ? { note: note.trim() } : {}),
+  };
+  return apiRequest<UserSubscriptionSummaryDto>('/billing/upgrade-requests', {
+    method: 'POST',
+    body: payload,
+  });
+}
+
+export async function cancelPlanUpgradeRequest(
+  requestId: string,
+): Promise<UserSubscriptionSummaryDto> {
+  return apiRequest<UserSubscriptionSummaryDto>(
+    `/billing/upgrade-requests/${encodeURIComponent(requestId)}`,
+    { method: 'DELETE' },
+  );
+}
+
 export async function getFamilyOverview(): Promise<FamilyPlanOverviewDto> {
   return apiRequest<FamilyPlanOverviewDto>('/billing/family', {
     method: 'GET',
   });
 }
 
-export async function addFamilyMember(
+export async function sendFamilyInvite(
   identifier: string,
 ): Promise<FamilyPlanOverviewDto> {
   const payload: AddFamilyMemberRequest = { identifier };
-  return apiRequest<FamilyPlanOverviewDto>('/billing/family/members', {
+  return apiRequest<FamilyPlanOverviewDto>('/billing/family/invites', {
     method: 'POST',
     body: payload,
+  });
+}
+
+export async function acceptFamilyInvite(
+  inviteId: string,
+): Promise<FamilyPlanOverviewDto> {
+  return apiRequest<FamilyPlanOverviewDto>(
+    `/billing/family/invites/${encodeURIComponent(inviteId)}/accept`,
+    { method: 'POST' },
+  );
+}
+
+export async function declineFamilyInvite(
+  inviteId: string,
+): Promise<FamilyPlanOverviewDto> {
+  return apiRequest<FamilyPlanOverviewDto>(
+    `/billing/family/invites/${encodeURIComponent(inviteId)}/decline`,
+    { method: 'POST' },
+  );
+}
+
+export async function cancelFamilyInvite(
+  inviteId: string,
+): Promise<FamilyPlanOverviewDto> {
+  return apiRequest<FamilyPlanOverviewDto>(
+    `/billing/family/invites/${encodeURIComponent(inviteId)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export async function leaveFamily(): Promise<FamilyPlanOverviewDto> {
+  return apiRequest<FamilyPlanOverviewDto>('/billing/family/leave', {
+    method: 'POST',
   });
 }
 
@@ -52,8 +109,6 @@ export async function removeFamilyMember(
 ): Promise<FamilyPlanOverviewDto> {
   return apiRequest<FamilyPlanOverviewDto>(
     `/billing/family/members/${encodeURIComponent(memberId)}`,
-    {
-      method: 'DELETE',
-    },
+    { method: 'DELETE' },
   );
 }

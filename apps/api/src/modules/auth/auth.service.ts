@@ -717,6 +717,7 @@ export class AuthService {
       themeId: user.themeId,
       discoveryPolicy: user.discoveryPolicy as ShareDiscoveryPolicy,
       enabledModules: user.enabledModules,
+      subscriptionPlan: user.subscriptionPlan as AuthUserProfile['subscriptionPlan'],
       lastLoginAt: user.lastLoginAt ? user.lastLoginAt.toISOString() : null,
     };
   }

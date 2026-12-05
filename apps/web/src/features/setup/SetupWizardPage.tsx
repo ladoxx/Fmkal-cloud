@@ -150,14 +150,14 @@ export function SetupWizardPage() {
 
   const handleNextToStorage = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (
-      !username.trim() ||
-      !email.trim() ||
-      !displayName.trim() ||
-      password.length < 8
-    ) {
+    if (!username.trim() || !email.trim() || !displayName.trim()) {
       setModalState('error');
-      setErrorMessage(t('common.errorGeneric'));
+      setErrorMessage(t('setup.errors.requiredFields'));
+      return;
+    }
+    if (password.length < 8) {
+      setModalState('error');
+      setErrorMessage(t('setup.errors.passwordTooShort'));
       return;
     }
     setErrorMessage(null);
@@ -169,13 +169,14 @@ export function SetupWizardPage() {
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> => {
     event.preventDefault();
-    if (
-      masterApprovalPin.length < 6 ||
-      !storagePoolName.trim() ||
-      !storageMountPath.trim()
-    ) {
+    if (masterApprovalPin.length < 6) {
       setModalState('error');
-      setErrorMessage(t('common.errorGeneric'));
+      setErrorMessage(t('setup.errors.masterPinTooShort'));
+      return;
+    }
+    if (!storagePoolName.trim() || !storageMountPath.trim()) {
+      setModalState('error');
+      setErrorMessage(t('setup.errors.requiredFields'));
       return;
     }
 

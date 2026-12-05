@@ -152,6 +152,47 @@ export const SUBSCRIPTION_PLANS: Readonly<
   },
 };
 
+export type PlanUpgradeRequestStatus =
+  | 'PENDING'
+  | 'APPROVED'
+  | 'REJECTED'
+  | 'CANCELLED';
+
+export type FamilyInviteStatus =
+  | 'PENDING'
+  | 'ACCEPTED'
+  | 'DECLINED'
+  | 'CANCELLED';
+
+export interface PlanUpgradeRequestDto {
+  readonly id: string;
+  readonly userId: string;
+  readonly username: string;
+  readonly displayName: string;
+  readonly email: string;
+  readonly currentPlan: SubscriptionPlan;
+  readonly requestedPlan: SubscriptionPlan;
+  readonly note: string | null;
+  readonly status: PlanUpgradeRequestStatus;
+  readonly reviewedAt: string | null;
+  readonly createdAt: string;
+}
+
+export interface CreatePlanUpgradeRequest {
+  readonly requestedPlan: SubscriptionPlan;
+  readonly note?: string;
+}
+
+export interface FamilyInviteDto {
+  readonly id: string;
+  readonly ownerId: string;
+  readonly ownerUsername: string;
+  readonly ownerDisplayName: string;
+  readonly inviteeUsername: string;
+  readonly status: FamilyInviteStatus;
+  readonly createdAt: string;
+}
+
 export interface UserSubscriptionSummaryDto {
   readonly assignedPlan: SubscriptionPlan;
   readonly effectivePlan: SubscriptionPlan;
@@ -163,6 +204,7 @@ export interface UserSubscriptionSummaryDto {
   readonly familyMembersCount: number;
   readonly familyTotalDevicesCount: number;
   readonly subscriptionUpdatedAt: string | null;
+  readonly pendingUpgradeRequest: PlanUpgradeRequestDto | null;
 }
 
 export interface FamilyMemberDto {
@@ -183,7 +225,18 @@ export interface FamilyPlanOverviewDto {
   readonly maxDevicesPerUser: number;
   readonly maxTotalDevices: number;
   readonly totalDevicesUsed: number;
+  readonly familySharedGroupId: string | null;
+  readonly familySharedGroupName: string | null;
   readonly members: readonly FamilyMemberDto[];
+  readonly pendingSentInvites: readonly FamilyInviteDto[];
+  readonly incomingInvites: readonly FamilyInviteDto[];
+}
+
+export interface AdminBillingOverviewDto {
+  readonly countsByPlan: Readonly<Record<SubscriptionPlan, number>>;
+  readonly estimatedMonthlyRevenueKrw: number;
+  readonly activeFamilyGroupsCount: number;
+  readonly pendingUpgradeRequests: readonly PlanUpgradeRequestDto[];
 }
 
 export interface SelectSubscriptionPlanRequest {

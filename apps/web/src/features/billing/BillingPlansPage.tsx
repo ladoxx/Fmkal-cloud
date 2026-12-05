@@ -2,16 +2,23 @@ import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
+  Clock,
   Crown,
+  FolderHeart,
   Laptop,
   Loader2,
+  LogOut,
+  Mail,
+  Minus,
   Shield,
   Sparkles,
   Trash2,
   UserPlus,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -24,18 +31,25 @@ import {
 } from '@fmkal/shared';
 import {
   AmbientGlowCard,
+  CyberGlassModal,
   GlassButton,
   GlassInput,
 } from '../../design-system';
 import { isApiError } from '../../lib/apiClient';
 import { useAuth } from '../../stores/authStore';
 import {
-  addFamilyMember,
+  acceptFamilyInvite,
+  cancelFamilyInvite,
+  cancelPlanUpgradeRequest,
+  createPlanUpgradeRequest,
+  declineFamilyInvite,
   getFamilyOverview,
   getMySubscription,
+  leaveFamily,
   listBillingPlans,
   removeFamilyMember,
   selectSubscriptionPlan,
+  sendFamilyInvite,
 } from './billingApi';
 
 const DEFAULT_PLANS: readonly SubscriptionPlanSpec[] = [
@@ -69,6 +83,7 @@ export function BillingPlansPage() {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
   const isDemo = user?.role === UserRole.DEMO;
+  const isSuperAdmin = user?.role === UserRole.SUPER_ADMIN;
 
   const [plans, setPlans] = useState<readonly SubscriptionPlanSpec[]>(DEFAULT_PLANS);
   const [summary, setSummary] = useState<UserSubscriptionSummaryDto | null>(null);
@@ -79,6 +94,15 @@ export function BillingPlansPage() {
   const [familyBusy, setFamilyBusy] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  // Upgrade Request modal (for regular users requesting paid plans)
+  const [upgradeModalPlan, setUpgradeModalPlan] =
+    useState<SubscriptionPlan | null>(null);
+  const [upgradeNote, setUpgradeNote] = useState<string>('');
+
+  // Downgrade confirmation modal (especially when leaving FAMILY)
+  const [downgradeConfirmPlan, setDowngradeConfirmPlan] =
+    useState<SubscriptionPlan | null>(null);
 
   const resolveError = useCallback(
     (err: unknown, fallback: string): string => {
@@ -113,8 +137,9 @@ export function BillingPlansPage() {
     void loadData();
   }, [loadData]);
 
-  const handleSelectPlan = async (plan: SubscriptionPlan): Promise<void> => {
-    if (isDemo || busyPlan !== null) return;
+  const executeDirectPlanSwitch = async (
+    plan: SubscriptionPlan,
+  ): Promise<void> => {
     setBusyPlan(plan);
     setErrorMessage(null);
     setStatusMessage(null);
@@ -130,10 +155,80 @@ export function BillingPlansPage() {
       setErrorMessage(resolveError(err, t('common.errorGeneric')));
     } finally {
       setBusyPlan(null);
+      setDowngradeConfirmPlan(null);
     }
   };
 
-  const handleAddFamilyMember = async (
+  const handlePlanButtonClick = (plan: SubscriptionPlan): void => {
+    if (isDemo || busyPlan !== null) return;
+    const currentEffective = summary?.effectivePlan ?? SubscriptionPlan.FREE;
+    if (plan === currentEffective) return;
+
+    // Warn before leaving FAMILY (detaches family members)
+    if (
+      summary?.isFamilyOwner &&
+      currentEffective === SubscriptionPlan.FAMILY &&
+      plan !== SubscriptionPlan.FAMILY &&
+      (summary.familyMembersCount > 1 || isSuperAdmin)
+    ) {
+      setDowngradeConfirmPlan(plan);
+      return;
+    }
+
+    // Super Admin or Free downgrade runs directly
+    if (isSuperAdmin || plan === SubscriptionPlan.FREE) {
+      void executeDirectPlanSwitch(plan);
+      return;
+    }
+
+    // Regular users submit an Upgrade Request for Super Admin approval
+    setUpgradeNote('');
+    setUpgradeModalPlan(plan);
+  };
+
+  const handleSubmitUpgradeRequest = async (
+    event: FormEvent<HTMLFormElement>,
+  ): Promise<void> => {
+    event.preventDefault();
+    if (!upgradeModalPlan) return;
+    setBusyPlan(upgradeModalPlan);
+    setErrorMessage(null);
+    setStatusMessage(null);
+    try {
+      const updated = await createPlanUpgradeRequest(
+        upgradeModalPlan,
+        upgradeNote,
+      );
+      setSummary(updated);
+      setStatusMessage(
+        t('billing.upgradeRequestSubmitted', {
+          plan: SUBSCRIPTION_PLANS[upgradeModalPlan].name,
+        }),
+      );
+      setUpgradeModalPlan(null);
+      setUpgradeNote('');
+    } catch (err) {
+      setErrorMessage(resolveError(err, t('common.errorGeneric')));
+    } finally {
+      setBusyPlan(null);
+    }
+  };
+
+  const handleCancelPendingRequest = async (requestId: string): Promise<void> => {
+    setBusyPlan(SubscriptionPlan.FREE);
+    setErrorMessage(null);
+    try {
+      const updated = await cancelPlanUpgradeRequest(requestId);
+      setSummary(updated);
+      setStatusMessage(t('billing.upgradeRequestCancelled'));
+    } catch (err) {
+      setErrorMessage(resolveError(err, t('common.errorGeneric')));
+    } finally {
+      setBusyPlan(null);
+    }
+  };
+
+  const handleSendFamilyInvite = async (
     event: FormEvent<HTMLFormElement>,
   ): Promise<void> => {
     event.preventDefault();
@@ -143,12 +238,68 @@ export function BillingPlansPage() {
     setErrorMessage(null);
     setStatusMessage(null);
     try {
-      const updatedFamily = await addFamilyMember(trimmed);
+      const updatedFamily = await sendFamilyInvite(trimmed);
       setFamily(updatedFamily);
       setFamilyIdentifier('');
+      setStatusMessage(t('billing.familyInviteSent'));
+    } catch (err) {
+      setErrorMessage(resolveError(err, t('common.errorGeneric')));
+    } finally {
+      setFamilyBusy(false);
+    }
+  };
+
+  const handleAcceptInvite = async (inviteId: string): Promise<void> => {
+    setFamilyBusy(true);
+    setErrorMessage(null);
+    try {
+      const updatedFamily = await acceptFamilyInvite(inviteId);
+      setFamily(updatedFamily);
       const updatedSub = await getMySubscription().catch(() => summary);
       if (updatedSub) setSummary(updatedSub);
-      setStatusMessage(t('billing.familyMemberAdded'));
+      setStatusMessage(t('billing.familyInviteAccepted'));
+    } catch (err) {
+      setErrorMessage(resolveError(err, t('common.errorGeneric')));
+    } finally {
+      setFamilyBusy(false);
+    }
+  };
+
+  const handleDeclineInvite = async (inviteId: string): Promise<void> => {
+    setFamilyBusy(true);
+    setErrorMessage(null);
+    try {
+      const updatedFamily = await declineFamilyInvite(inviteId);
+      setFamily(updatedFamily);
+    } catch (err) {
+      setErrorMessage(resolveError(err, t('common.errorGeneric')));
+    } finally {
+      setFamilyBusy(false);
+    }
+  };
+
+  const handleCancelSentInvite = async (inviteId: string): Promise<void> => {
+    setFamilyBusy(true);
+    setErrorMessage(null);
+    try {
+      const updatedFamily = await cancelFamilyInvite(inviteId);
+      setFamily(updatedFamily);
+    } catch (err) {
+      setErrorMessage(resolveError(err, t('common.errorGeneric')));
+    } finally {
+      setFamilyBusy(false);
+    }
+  };
+
+  const handleLeaveFamily = async (): Promise<void> => {
+    setFamilyBusy(true);
+    setErrorMessage(null);
+    try {
+      const updatedFamily = await leaveFamily();
+      setFamily(updatedFamily);
+      const updatedSub = await getMySubscription().catch(() => summary);
+      if (updatedSub) setSummary(updatedSub);
+      setStatusMessage(t('billing.familyLeft'));
     } catch (err) {
       setErrorMessage(resolveError(err, t('common.errorGeneric')));
     } finally {
@@ -222,6 +373,49 @@ export function BillingPlansPage() {
     100,
     maxDevices > 0 ? Math.round((usedDevices / maxDevices) * 100) : 0,
   );
+  const pendingReq = summary?.pendingUpgradeRequest ?? null;
+
+  const comparisonRows: ReadonlyArray<{
+    readonly label: string;
+    readonly values: readonly (boolean | string)[];
+  }> = [
+    {
+      label: t('billing.compare.users'),
+      values: ['1', '1', '1', '5'],
+    },
+    {
+      label: t('billing.compare.devices'),
+      values: ['2', '4', '10', '4 / 20'],
+    },
+    {
+      label: t('billing.features.autoFolderSync'),
+      values: [false, true, true, true],
+    },
+    {
+      label: t('billing.features.fileVersionHistory'),
+      values: [false, true, true, true],
+    },
+    {
+      label: t('billing.features.advancedSharing'),
+      values: [false, true, true, true],
+    },
+    {
+      label: t('billing.features.autoStoragePlacement'),
+      values: [false, false, true, true],
+    },
+    {
+      label: t('billing.features.advancedVersioningConflict'),
+      values: [false, false, true, true],
+    },
+    {
+      label: t('billing.features.familySharedSpace'),
+      values: [false, false, false, true],
+    },
+    {
+      label: t('billing.features.familyAdminPanel'),
+      values: [false, false, false, true],
+    },
+  ];
 
   return (
     <div className="flex flex-col gap-6">
@@ -257,7 +451,8 @@ export function BillingPlansPage() {
                     {summary.planSpec.name}
                   </span>
                   <span className="text-xs text-[var(--fmkal-cyber-electric)] font-medium">
-                    {formatKrw(summary.planSpec.monthlyPriceKrw)} / {t('billing.perMonth')}
+                    {formatKrw(summary.planSpec.monthlyPriceKrw)} /{' '}
+                    {t('billing.perMonth')}
                   </span>
                   {summary.isUnlimitedAdmin && (
                     <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]">
@@ -297,14 +492,95 @@ export function BillingPlansPage() {
           )}
         </div>
 
+        {/* Pending Upgrade Request Banner */}
+        {pendingReq && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 border border-[var(--fmkal-cyber-electric)]/50 bg-[var(--fmkal-accent-electric-soft)] text-xs">
+            <div className="flex items-center gap-2 text-[var(--fmkal-text-primary)]">
+              <Clock size={15} className="text-[var(--fmkal-cyber-electric)]" />
+              <span>
+                {t('billing.pendingUpgradeBanner', {
+                  plan: SUBSCRIPTION_PLANS[pendingReq.requestedPlan].name,
+                })}
+              </span>
+            </div>
+            <GlassButton
+              type="button"
+              size="sm"
+              variant="glass"
+              disabled={busyPlan !== null}
+              leftIcon={<X size={13} />}
+              onClick={() => void handleCancelPendingRequest(pendingReq.id)}
+            >
+              {t('common.cancel')}
+            </GlassButton>
+          </div>
+        )}
+
         {summary?.familyOwnerUsername && (
-          <div className="mt-4 rounded-xl px-3.5 py-2.5 text-xs border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)] text-[var(--fmkal-text-secondary)]">
-            {t('billing.inheritedFamilyNote', {
-              owner: summary.familyOwnerUsername,
-            })}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-xs border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)] text-[var(--fmkal-text-secondary)]">
+            <span>
+              {t('billing.inheritedFamilyNote', {
+                owner: summary.familyOwnerUsername,
+              })}
+            </span>
+            <GlassButton
+              type="button"
+              size="sm"
+              variant="danger"
+              disabled={familyBusy}
+              leftIcon={<LogOut size={13} />}
+              onClick={() => void handleLeaveFamily()}
+            >
+              {t('billing.leaveFamily')}
+            </GlassButton>
           </div>
         )}
       </AmbientGlowCard>
+
+      {/* Incoming Family Invites Banner */}
+      {family && family.incomingInvites.length > 0 && (
+        <AmbientGlowCard glow="purple" padding="md">
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center gap-2 text-sm font-semibold text-[var(--fmkal-text-primary)]">
+              <Mail size={16} className="text-[var(--fmkal-glow-purple)]" />
+              <span>{t('billing.incomingInvitesTitle')}</span>
+            </div>
+            {family.incomingInvites.map((inv) => (
+              <div
+                key={inv.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)]"
+              >
+                <div className="text-xs text-[var(--fmkal-text-secondary)]">
+                  <span className="font-semibold text-[var(--fmkal-text-primary)]">
+                    {inv.ownerDisplayName} (@{inv.ownerUsername})
+                  </span>{' '}
+                  {t('billing.incomingInviteText')}
+                </div>
+                <div className="flex items-center gap-2">
+                  <GlassButton
+                    type="button"
+                    size="sm"
+                    variant="emerald"
+                    disabled={familyBusy}
+                    onClick={() => void handleAcceptInvite(inv.id)}
+                  >
+                    {t('billing.acceptInvite')}
+                  </GlassButton>
+                  <GlassButton
+                    type="button"
+                    size="sm"
+                    variant="glass"
+                    disabled={familyBusy}
+                    onClick={() => void handleDeclineInvite(inv.id)}
+                  >
+                    {t('billing.declineInvite')}
+                  </GlassButton>
+                </div>
+              </div>
+            ))}
+          </div>
+        </AmbientGlowCard>
+      )}
 
       {errorMessage && (
         <div
@@ -334,6 +610,7 @@ export function BillingPlansPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
           {plans.map((plan) => {
             const isCurrent = effectivePlan === plan.id;
+            const isPending = pendingReq?.requestedPlan === plan.id;
             const isRecommended = plan.recommended;
             const featureList = getPlanFeaturesList(plan.id);
 
@@ -350,7 +627,6 @@ export function BillingPlansPage() {
                 }`}
               >
                 <div className="flex flex-col gap-4">
-                  {/* Top Row: Name & Badge */}
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <h3 className="text-lg font-bold text-[var(--fmkal-text-primary)]">
@@ -378,7 +654,6 @@ export function BillingPlansPage() {
                     )}
                   </div>
 
-                  {/* Price */}
                   <div className="flex items-baseline gap-1.5 pb-3 border-b border-[var(--fmkal-border-glass)]">
                     <span className="text-3xl font-bold tracking-tight text-[var(--fmkal-text-primary)]">
                       {formatKrw(plan.monthlyPriceKrw)}
@@ -388,7 +663,6 @@ export function BillingPlansPage() {
                     </span>
                   </div>
 
-                  {/* Features List */}
                   <ul className="flex flex-col gap-2.5 text-xs text-[var(--fmkal-text-secondary)]">
                     {featureList.map((feat) => (
                       <li key={feat} className="flex items-start gap-2">
@@ -403,32 +677,37 @@ export function BillingPlansPage() {
                   </ul>
                 </div>
 
-                {/* Action Button */}
                 <div className="pt-5 mt-4">
                   <GlassButton
                     type="button"
                     variant={
-                      isCurrent
+                      isCurrent || isPending
                         ? 'glass'
                         : isRecommended
                           ? 'primary'
                           : 'emerald'
                     }
                     className="w-full justify-center"
-                    disabled={isCurrent || isDemo || busyPlan !== null}
+                    disabled={isCurrent || isPending || isDemo || busyPlan !== null}
                     loading={busyPlan === plan.id}
                     leftIcon={
                       isCurrent ? (
                         <CheckCircle2 size={15} />
+                      ) : isPending ? (
+                        <Clock size={15} />
                       ) : (
                         <Zap size={15} />
                       )
                     }
-                    onClick={() => void handleSelectPlan(plan.id)}
+                    onClick={() => handlePlanButtonClick(plan.id)}
                   >
                     {isCurrent
                       ? t('billing.currentPlanButton')
-                      : t('billing.selectPlanButton')}
+                      : isPending
+                        ? t('billing.requestPendingButton')
+                        : !isSuperAdmin && plan.id !== SubscriptionPlan.FREE
+                          ? t('billing.requestUpgradeButton')
+                          : t('billing.selectPlanButton')}
                   </GlassButton>
                 </div>
               </AmbientGlowCard>
@@ -436,6 +715,62 @@ export function BillingPlansPage() {
           })}
         </div>
       )}
+
+      {/* Side-by-Side Feature Comparison Matrix */}
+      <AmbientGlowCard glow="blue" glowIntensity="subtle" padding="lg">
+        <h3 className="text-base font-semibold text-[var(--fmkal-text-primary)] mb-3">
+          {t('billing.compare.title')}
+        </h3>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-[var(--fmkal-surface-divider)] text-[var(--fmkal-text-muted)]">
+                <th className="py-2.5 pr-4 font-medium">
+                  {t('billing.compare.feature')}
+                </th>
+                <th className="py-2.5 px-3 text-center font-semibold">Free</th>
+                <th className="py-2.5 px-3 text-center font-semibold">Plus</th>
+                <th className="py-2.5 px-3 text-center font-semibold text-[var(--fmkal-cyber-electric)]">
+                  Pro ★
+                </th>
+                <th className="py-2.5 px-3 text-center font-semibold">
+                  Family
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[var(--fmkal-surface-divider)]">
+              {comparisonRows.map((row) => (
+                <tr key={row.label}>
+                  <td className="py-2.5 pr-4 text-[var(--fmkal-text-secondary)]">
+                    {row.label}
+                  </td>
+                  {row.values.map((val, idx) => (
+                    <td key={idx} className="py-2.5 px-3 text-center">
+                      {typeof val === 'boolean' ? (
+                        val ? (
+                          <Check
+                            size={14}
+                            className="inline text-[var(--fmkal-accent-emerald)]"
+                          />
+                        ) : (
+                          <Minus
+                            size={14}
+                            className="inline text-[var(--fmkal-text-muted)] opacity-50"
+                          />
+                        )
+                      ) : (
+                        <span className="font-semibold text-[var(--fmkal-text-primary)]">
+                          {val}
+                        </span>
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </AmbientGlowCard>
 
       {/* Family Admin Panel (shown when user has Family plan or is Super Admin) */}
       {family?.isEligible && (
@@ -459,7 +794,7 @@ export function BillingPlansPage() {
               </div>
             </div>
 
-            <div className="flex items-center gap-3 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="rounded-xl px-3 py-1.5 border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)]">
                 {t('billing.familyMembersCount', {
                   used: family.members.length,
@@ -475,30 +810,90 @@ export function BillingPlansPage() {
             </div>
           </div>
 
-          {family.isOwner && family.members.length < family.maxUsers && (
-            <form
-              onSubmit={(e) => void handleAddFamilyMember(e)}
-              className="flex flex-wrap items-end gap-3 mb-4"
-            >
-              <div className="flex-1 min-w-[220px]">
-                <GlassInput
-                  label={t('billing.addFamilyMemberLabel')}
-                  placeholder={t('billing.addFamilyMemberPlaceholder')}
-                  value={familyIdentifier}
-                  onChange={(e) => setFamilyIdentifier(e.target.value)}
-                  disabled={familyBusy}
+          {/* Real Family Shared Space Card */}
+          {family.familySharedGroupName && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 mb-4 border border-[var(--fmkal-glow-purple)]/40 bg-[var(--fmkal-surface-glass-strong)]">
+              <div className="flex items-center gap-2.5 text-xs">
+                <FolderHeart
+                  size={16}
+                  className="text-[var(--fmkal-glow-purple)]"
                 />
+                <div>
+                  <div className="font-semibold text-[var(--fmkal-text-primary)]">
+                    {t('billing.features.familySharedSpace')}:{' '}
+                    {family.familySharedGroupName}
+                  </div>
+                  <div className="text-[var(--fmkal-text-muted)]">
+                    {t('billing.familySharedSpaceDesc')}
+                  </div>
+                </div>
               </div>
               <GlassButton
-                type="submit"
-                variant="primary"
-                loading={familyBusy}
-                disabled={!familyIdentifier.trim() || familyBusy}
-                leftIcon={<UserPlus size={15} />}
+                type="button"
+                size="sm"
+                variant="glass"
+                onClick={() => {
+                  window.location.hash = '#/cloud/sharing';
+                }}
               >
-                {t('billing.addFamilyMemberButton')}
+                {t('billing.openSharedSpace')}
               </GlassButton>
-            </form>
+            </div>
+          )}
+
+          {family.isOwner &&
+            family.members.length + family.pendingSentInvites.length <
+              family.maxUsers && (
+              <form
+                onSubmit={(e) => void handleSendFamilyInvite(e)}
+                className="flex flex-wrap items-end gap-3 mb-4"
+              >
+                <div className="flex-1 min-w-[220px]">
+                  <GlassInput
+                    label={t('billing.inviteFamilyMemberLabel')}
+                    placeholder={t('billing.addFamilyMemberPlaceholder')}
+                    value={familyIdentifier}
+                    onChange={(e) => setFamilyIdentifier(e.target.value)}
+                    disabled={familyBusy}
+                  />
+                </div>
+                <GlassButton
+                  type="submit"
+                  variant="primary"
+                  loading={familyBusy}
+                  disabled={!familyIdentifier.trim() || familyBusy}
+                  leftIcon={<UserPlus size={15} />}
+                >
+                  {t('billing.sendInviteButton')}
+                </GlassButton>
+              </form>
+            )}
+
+          {/* Pending Sent Invites */}
+          {family.isOwner && family.pendingSentInvites.length > 0 && (
+            <div className="mb-4 flex flex-col gap-2">
+              <div className="text-xs font-medium text-[var(--fmkal-text-muted)]">
+                {t('billing.pendingInvitesLabel')}
+              </div>
+              {family.pendingSentInvites.map((inv) => (
+                <div
+                  key={inv.id}
+                  className="flex items-center justify-between gap-2 rounded-xl px-3.5 py-2 border border-dashed border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)] text-xs"
+                >
+                  <span className="text-[var(--fmkal-text-secondary)]">
+                    @{inv.inviteeUsername} • {t('billing.invitePendingStatus')}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={familyBusy}
+                    onClick={() => void handleCancelSentInvite(inv.id)}
+                    className="text-[var(--fmkal-accent-danger)] hover:underline cursor-pointer"
+                  >
+                    {t('common.cancel')}
+                  </button>
+                </div>
+              ))}
+            </div>
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -547,6 +942,91 @@ export function BillingPlansPage() {
           </div>
         </AmbientGlowCard>
       )}
+
+      {/* Upgrade Request Modal (Regular Users -> Super Admin Approval) */}
+      <CyberGlassModal
+        open={upgradeModalPlan !== null}
+        onClose={() => setUpgradeModalPlan(null)}
+        title={t('billing.upgradeModalTitle')}
+        subtitle={
+          upgradeModalPlan
+            ? t('billing.upgradeModalSubtitle', {
+                plan: SUBSCRIPTION_PLANS[upgradeModalPlan].name,
+                price: formatKrw(
+                  SUBSCRIPTION_PLANS[upgradeModalPlan].monthlyPriceKrw,
+                ),
+              })
+            : undefined
+        }
+        headerIcon={<Crown size={18} />}
+      >
+        <form
+          onSubmit={(e) => void handleSubmitUpgradeRequest(e)}
+          className="flex flex-col gap-4"
+        >
+          <p className="text-xs text-[var(--fmkal-text-secondary)]">
+            {t('billing.upgradeModalInfo')}
+          </p>
+          <GlassInput
+            label={t('billing.upgradeNoteLabel')}
+            placeholder={t('billing.upgradeNotePlaceholder')}
+            value={upgradeNote}
+            onChange={(e) => setUpgradeNote(e.target.value)}
+            maxLength={300}
+          />
+          <div className="flex justify-end gap-2 pt-2">
+            <GlassButton
+              type="button"
+              variant="glass"
+              onClick={() => setUpgradeModalPlan(null)}
+            >
+              {t('common.cancel')}
+            </GlassButton>
+            <GlassButton
+              type="submit"
+              variant="primary"
+              loading={busyPlan !== null}
+            >
+              {t('billing.submitUpgradeRequest')}
+            </GlassButton>
+          </div>
+        </form>
+      </CyberGlassModal>
+
+      {/* Downgrade Confirmation Modal (Leaving Family Plan) */}
+      <CyberGlassModal
+        open={downgradeConfirmPlan !== null}
+        onClose={() => setDowngradeConfirmPlan(null)}
+        title={t('billing.downgradeModalTitle')}
+        headerIcon={<AlertTriangle size={18} />}
+      >
+        <div className="flex flex-col gap-4">
+          <p className="text-xs text-[var(--fmkal-text-secondary)]">
+            {t('billing.downgradeModalWarning')}
+          </p>
+          <div className="flex justify-end gap-2 pt-2">
+            <GlassButton
+              type="button"
+              variant="glass"
+              onClick={() => setDowngradeConfirmPlan(null)}
+            >
+              {t('common.cancel')}
+            </GlassButton>
+            <GlassButton
+              type="button"
+              variant="danger"
+              loading={busyPlan !== null}
+              onClick={() => {
+                if (downgradeConfirmPlan) {
+                  void executeDirectPlanSwitch(downgradeConfirmPlan);
+                }
+              }}
+            >
+              {t('common.confirm')}
+            </GlassButton>
+          </div>
+        </div>
+      </CyberGlassModal>
     </div>
   );
 }

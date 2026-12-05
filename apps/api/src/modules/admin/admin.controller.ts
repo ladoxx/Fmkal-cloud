@@ -17,6 +17,7 @@ import {
 import {
   UserRole,
   type AdminAuditLogItemDto,
+  type AdminBillingOverviewDto,
   type AdminGroupDto,
   type AdminSessionItemDto,
   type AdminSystemSettingsDto,
@@ -372,6 +373,59 @@ export class AdminController {
     const data = await this.adminService.deleteV2Share(
       actor,
       shareId,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  // --- SUBSCRIPTIONS & BILLING (SUPER ADMIN ONLY) ---
+
+  @Get('billing/overview')
+  @Roles(UserRole.SUPER_ADMIN)
+  async getBillingOverview(): Promise<ApiResponse<AdminBillingOverviewDto>> {
+    const data = await this.adminService.getBillingOverview();
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('billing/upgrade-requests/:id/approve')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.SUPER_ADMIN)
+  async approveUpgradeRequest(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) requestId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ApiResponse<{ approved: boolean; id: string }>> {
+    const data = await this.adminService.approveUpgradeRequest(
+      actor,
+      requestId,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('billing/upgrade-requests/:id/reject')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.SUPER_ADMIN)
+  async rejectUpgradeRequest(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) requestId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ApiResponse<{ rejected: boolean; id: string }>> {
+    const data = await this.adminService.rejectUpgradeRequest(
+      actor,
+      requestId,
       this.extractMeta(req),
     );
     return {

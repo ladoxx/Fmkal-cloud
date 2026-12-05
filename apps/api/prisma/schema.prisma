@@ -28,6 +28,20 @@ enum SubscriptionPlan {
   FAMILY
 }
 
+enum PlanUpgradeRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  CANCELLED
+}
+
+enum FamilyInviteStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+}
+
 enum AclPermission {
   READ
   WRITE
@@ -121,13 +135,18 @@ model User {
   subscriptionPlan      SubscriptionPlan     @default(FREE)
   subscriptionUpdatedAt DateTime?
   familyOwnerId         String?
+  familySharedGroupId   String?
   lastLoginAt           DateTime?
   createdAt             DateTime             @default(now())
   updatedAt             DateTime             @updatedAt
 
-  familyOwner      User?         @relation("FamilyMembers", fields: [familyOwnerId], references: [id], onDelete: SetNull)
-  familyMembers    User[]        @relation("FamilyMembers")
-  sessions         Session[]
+  familyOwner            User?                @relation("FamilyMembers", fields: [familyOwnerId], references: [id], onDelete: SetNull)
+  familyMembers          User[]               @relation("FamilyMembers")
+  planUpgradeRequests    PlanUpgradeRequest[] @relation("UpgradeRequester")
+  reviewedUpgradeReqs    PlanUpgradeRequest[] @relation("UpgradeReviewer")
+  sentFamilyInvites      FamilyInvite[]       @relation("FamilyInviteOwner")
+  receivedFamilyInvites  FamilyInvite[]       @relation("FamilyInviteTarget")
+  sessions               Session[]
   createdGroups    Group[]       @relation("GroupCreator")
   groupMemberships GroupMember[]
   contactsOwned    Contact[]     @relation("ContactOwner")
@@ -1114,4 +1133,43 @@ model DevicePublicShare {
 
   @@index([ownerId, isActive])
   @@map("device_public_shares")
+}
+
+// ============================================================================
+// SUBSCRIPTION UPGRADE REQUESTS & FAMILY INVITES (v2.0.1.6)
+// ============================================================================
+
+model PlanUpgradeRequest {
+  id            String                   @id @default(uuid())
+  userId        String                   @map("user_id")
+  currentPlan   SubscriptionPlan         @map("current_plan")
+  requestedPlan SubscriptionPlan         @map("requested_plan")
+  note          String?
+  status        PlanUpgradeRequestStatus @default(PENDING)
+  reviewedById  String?                  @map("reviewed_by_id")
+  reviewedAt    DateTime?                @map("reviewed_at")
+  createdAt     DateTime                 @default(now()) @map("created_at")
+
+  user       User  @relation("UpgradeRequester", fields: [userId], references: [id], onDelete: Cascade)
+  reviewedBy User? @relation("UpgradeReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+  @@map("plan_upgrade_requests")
+}
+
+model FamilyInvite {
+  id          String             @id @default(uuid())
+  ownerId     String             @map("owner_id")
+  inviteeId   String             @map("invitee_id")
+  status      FamilyInviteStatus @default(PENDING)
+  respondedAt DateTime?          @map("responded_at")
+  createdAt   DateTime           @default(now()) @map("created_at")
+
+  owner   User @relation("FamilyInviteOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  invitee User @relation("FamilyInviteTarget", fields: [inviteeId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, status])
+  @@index([inviteeId, status])
+  @@map("family_invites")
 }

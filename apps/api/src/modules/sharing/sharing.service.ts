@@ -23,6 +23,7 @@ import * as fsp from 'fs/promises';
 import * as path from 'path';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import { BillingService } from '../billing/billing.service';
 import { CryptoService } from '../security/crypto.service';
 import { StorageEngineService } from '../storage/storage-engine.service';
 import type {
@@ -51,6 +52,7 @@ export class SharingService {
     private readonly prisma: PrismaService,
     private readonly crypto: CryptoService,
     private readonly storageEngine: StorageEngineService,
+    private readonly billingService: BillingService,
   ) {}
 
   // ==========================================================================
@@ -414,6 +416,15 @@ export class SharingService {
       });
     }
 
+    const hasWritePermission = dto.permissions.some((p) => p !== 'READ');
+    if (hasGroup || hasWritePermission) {
+      await this.billingService.assertFeature(
+        user.sub,
+        'advancedSharing',
+        'billing.errors.advancedSharingRequired',
+      );
+    }
+
     if (dto.folderId) {
       const folder = await this.prisma.folder.findFirst({
         where: {
@@ -737,6 +748,14 @@ export class SharingService {
         code: 'FILE_DROP_FOLDER_ONLY',
         messageKey: 'sharing.errors.fileDropFolderOnly',
       });
+    }
+
+    if (isFileDrop || Boolean(dto.password?.trim()) || Boolean(dto.expiresAt)) {
+      await this.billingService.assertFeature(
+        user.sub,
+        'advancedSharing',
+        'billing.errors.advancedSharingRequired',
+      );
     }
 
     if (dto.folderId) {

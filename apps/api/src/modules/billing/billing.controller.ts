@@ -20,7 +20,11 @@ import {
 } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { BillingService } from './billing.service';
-import { AddFamilyMemberDto, SelectSubscriptionPlanDto } from './dto/billing.dto';
+import {
+  AddFamilyMemberDto,
+  CreatePlanUpgradeRequestDto,
+  SelectSubscriptionPlanDto,
+} from './dto/billing.dto';
 
 @Controller('billing')
 export class BillingController {
@@ -63,6 +67,38 @@ export class BillingController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Post('upgrade-requests')
+  async createUpgradeRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() dto: CreatePlanUpgradeRequestDto,
+  ): Promise<ApiResponse<UserSubscriptionSummaryDto>> {
+    const data = await this.billingService.createUpgradeRequest(
+      user,
+      dto.requestedPlan,
+      dto.note,
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete('upgrade-requests/:id')
+  async cancelUpgradeRequest(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) id: string,
+  ): Promise<ApiResponse<UserSubscriptionSummaryDto>> {
+    const data = await this.billingService.cancelUpgradeRequest(user, id);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Get('family')
   async getFamilyOverview(
     @CurrentUser() user: AuthenticatedUser,
@@ -76,12 +112,67 @@ export class BillingController {
   }
 
   @UseGuards(JwtAuthGuard)
-  @Post('family/members')
-  async addFamilyMember(
+  @Post('family/invites')
+  async sendFamilyInvite(
     @CurrentUser() user: AuthenticatedUser,
     @Body() dto: AddFamilyMemberDto,
   ): Promise<ApiResponse<FamilyPlanOverviewDto>> {
-    const data = await this.billingService.addFamilyMember(user, dto.identifier);
+    const data = await this.billingService.sendFamilyInvite(user, dto.identifier);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('family/invites/:inviteId/accept')
+  async acceptFamilyInvite(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('inviteId', new ParseUUIDPipe()) inviteId: string,
+  ): Promise<ApiResponse<FamilyPlanOverviewDto>> {
+    const data = await this.billingService.acceptFamilyInvite(user, inviteId);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('family/invites/:inviteId/decline')
+  async declineFamilyInvite(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('inviteId', new ParseUUIDPipe()) inviteId: string,
+  ): Promise<ApiResponse<FamilyPlanOverviewDto>> {
+    const data = await this.billingService.declineFamilyInvite(user, inviteId);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete('family/invites/:inviteId')
+  async cancelFamilyInvite(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('inviteId', new ParseUUIDPipe()) inviteId: string,
+  ): Promise<ApiResponse<FamilyPlanOverviewDto>> {
+    const data = await this.billingService.cancelFamilyInvite(user, inviteId);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('family/leave')
+  async leaveFamily(
+    @CurrentUser() user: AuthenticatedUser,
+  ): Promise<ApiResponse<FamilyPlanOverviewDto>> {
+    const data = await this.billingService.leaveFamily(user);
     return {
       success: true,
       data,
