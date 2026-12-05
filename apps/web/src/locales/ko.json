@@ -1113,6 +1113,37 @@
       "tailscale": "2. Tailscale + WebDAV (오픈소스)",
       "agent": "3. FMKAL Go 에이전트 / Docker"
     },
+    "guides": {
+      "title": "설정 방법 (3가지 연결 방식 단계별 가이드)",
+      "subtitle": "원하는 방식을 선택하고 1분 만에 내 PC 스토리지를 연결하세요.",
+      "browser": {
+        "step1Title": "Chrome, Edge 또는 Brave로 로그인 (PWA 설치 가능)",
+        "step1Desc": "주소 표시줄의 '설치' 아이콘을 눌러 FMKAL을 데스크톱 앱(PWA)으로 고정할 수도 있습니다.",
+        "step2Title": "'폴더 연결'을 클릭하고 PC의 폴더를 선택하세요",
+        "step2Desc": "브라우저 자체 보안 창이 열리며 선택한 폴더에만 접근 권한을 부여합니다.",
+        "step3Title": "설치 없이 바로 사용하세요",
+        "step3Desc": ".exe 설치 없이 파일 업로드, 다운로드, 폴더 생성 및 삭제를 바로 이용할 수 있습니다.",
+        "securityNote": "보안 보장: 파일은 100% 사용자 PC에 유지되며 서버 디스크에 저장되지 않습니다."
+      },
+      "tailscale": {
+        "step1Title": "공식 Tailscale 및 Rclone 설치",
+        "step1Desc": "FMKAL 에이전트 대신 전 세계적으로 신뢰받는 오픈소스 Tailscale과 Rclone을 설치하세요:",
+        "step2Title": "WebDAV로 폴더를 열고 Tailscale Funnel 실행",
+        "step2Desc": "폴더 경로와 강력한 비밀번호를 지정하면 Tailscale이 HTTPS 주소(https://pc.tailxxxx.ts.net)를 자동 발급합니다:",
+        "step3Title": "FMKAL에서 'Tailscale / WebDAV 추가' 폼 입력",
+        "step3Desc": "HTTPS 주소, 사용자 이름, 비밀번호를 입력하고 '테스트 및 연결'을 클릭하면 24시간 연결됩니다.",
+        "securityNote": "보안 보장: FMKAL 프로그램 설치가 필요 없으며 HTTPS로 직접 스트리밍되어 서버 디스크에 저장되지 않습니다."
+      },
+      "agent": {
+        "step1Title": "오른쪽 상단의 '새 기기 페어링' 클릭",
+        "step1Desc": "5분간 유효한 일회용 페어링 코드를 생성하세요.",
+        "step2Title": "Windows / Linux / macOS / Docker 설치 명령 실행",
+        "step2Desc": "한 줄 설치 명령을 실행하거나 Docker로 단일 폴더만 격리해 연결할 수 있습니다.",
+        "step3Title": "폴더 권한 승인 — 24시간 E2E 개인 클라우드 완성",
+        "step3Desc": "백그라운드에서 실시간 용량, 자동 폴더 동기화 및 종단간 암호화(X25519 + AES-256-GCM)를 제공합니다.",
+        "securityNote": "보안 보장: Go 에이전트는 셸 명령 실행 기능이 없으며 fsjail 샌드박스로 보호되고 클릭 한 번으로 즉시 해제할 수 있습니다."
+      }
+    },
     "browserFolder": {
       "title": "브라우저 로컬 폴더 (무설치 PC 스토리지)",
       "zeroInstallBadge": "무설치 • .exe 없음",

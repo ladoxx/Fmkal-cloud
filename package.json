@@ -1,6 +1,6 @@
 {
   "name": "fmkal-cloud",
-  "version": "2.0.1.9",
+  "version": "2.0.2.0",
   "private": true,
   "workspaces": [
     "packages/*",

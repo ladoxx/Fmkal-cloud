@@ -19,6 +19,7 @@ import {
 } from '@fmkal/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
+import { MailService } from '../security/mail.service';
 
 const PLAN_ORDER: readonly SubscriptionPlan[] = [
   SubscriptionPlan.FREE,
@@ -35,7 +36,10 @@ type BooleanFeatureKey = {
 
 @Injectable()
 export class BillingService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly mailService: MailService,
+  ) {}
 
   listPlans(): SubscriptionPlanSpec[] {
     return PLAN_ORDER.map((id) => SUBSCRIPTION_PLANS[id]);
@@ -332,6 +336,23 @@ export class BillingService {
         },
       });
     });
+
+    // Notify all SUPER_ADMINs via email (non-blocking)
+    const requester = await this.prisma.user.findUnique({
+      where: { id: currentUser.sub },
+      select: { username: true, displayName: true, email: true },
+    });
+    if (requester) {
+      void this.mailService.sendPlanUpgradeRequestEmail({
+        requesterUsername: requester.username,
+        requesterDisplayName: requester.displayName,
+        requesterEmail: requester.email,
+        currentPlan: resolved.assignedPlan,
+        requestedPlan,
+        monthlyPriceKrw: SUBSCRIPTION_PLANS[requestedPlan].monthlyPriceKrw,
+        note: note?.trim() || null,
+      });
+    }
 
     return this.getMySubscription(currentUser);
   }

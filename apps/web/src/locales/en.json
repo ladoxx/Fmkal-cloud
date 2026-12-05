@@ -1113,6 +1113,37 @@
       "tailscale": "2. Tailscale + WebDAV (Open Source)",
       "agent": "3. FMKAL Go Agent / Docker"
     },
+    "guides": {
+      "title": "How to Set Up (Step-by-Step Guide for All 3 Methods)",
+      "subtitle": "Pick your preferred connection mode and connect your own PC storage in under a minute.",
+      "browser": {
+        "step1Title": "Sign in with Chrome, Edge, or Brave (Optional PWA)",
+        "step1Desc": "You can also click 'Install' in the address bar to pin FMKAL as a desktop PWA.",
+        "step2Title": "Click 'Connect Folder' and choose a folder on your PC",
+        "step2Desc": "Your browser's native security prompt asks permission strictly for that single folder.",
+        "step3Title": "Start managing files immediately",
+        "step3Desc": "Upload, download, create folders, and delete files without installing any .exe.",
+        "securityNote": "Security Guarantee: Files stay 100% on your PC with zero server disk writes; the browser sandbox restricts access to the chosen folder only."
+      },
+      "tailscale": {
+        "step1Title": "Install official Tailscale and Rclone",
+        "step1Desc": "Instead of installing the FMKAL agent, use the globally trusted open-source Tailscale and Rclone tools:",
+        "step2Title": "Serve your folder via WebDAV and enable Tailscale Funnel",
+        "step2Desc": "Replace the folder path and password below; Tailscale automatically gives you an HTTPS URL (https://pc.tailxxxx.ts.net):",
+        "step3Title": "Fill out 'Add Tailscale / WebDAV' in FMKAL",
+        "step3Desc": "Paste your Tailscale HTTPS URL, username, and password, then click 'Test & Connect' for 24/7 access.",
+        "securityNote": "Security Guarantee: Zero FMKAL binaries installed. Traffic streams directly over HTTPS with encrypted credentials and zero server disk storage."
+      },
+      "agent": {
+        "step1Title": "Click 'Pair New Device' in the top right",
+        "step1Desc": "Generate a single-use 5-minute pairing code.",
+        "step2Title": "Run the installer for Windows, Linux, macOS, or Docker",
+        "step2Desc": "Copy and run the one-line setup command, or use Docker to isolate strictly a single mounted folder.",
+        "step3Title": "Approve your folder roots — 24/7 E2E personal cloud ready",
+        "step3Desc": "Runs in the background with live free space metrics, automatic folder sync, and X25519 + AES-256-GCM end-to-end encryption.",
+        "securityNote": "Security Guarantee: Pure-Go agent has zero shell execution capabilities, strict fsjail sandboxing, and instant one-click revoke."
+      }
+    },
     "browserFolder": {
       "title": "Browser Local Folder (Zero-Install PC Storage)",
       "zeroInstallBadge": "Zero Install • No .exe",

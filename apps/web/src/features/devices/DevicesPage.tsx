@@ -62,6 +62,7 @@ import {
 } from './devicesApi';
 import { DeviceFileBrowserModal } from './DeviceFileBrowserModal';
 import { BrowserFoldersPanel } from './BrowserFoldersPanel';
+import { ConnectionGuidesPanel } from './ConnectionGuidesPanel';
 import { TailscaleWebDavPanel } from './TailscaleWebDavPanel';
 import { FolderSyncPanel } from './FolderSyncPanel';
 import { PendingOperationsPanel } from './PendingOperationsPanel';
@@ -794,6 +795,9 @@ export function DevicesPage() {
           ))}
         </div>
       </AmbientGlowCard>
+
+      {/* Detailed Step-by-Step Setup Guides for All 3 Connection Modes */}
+      <ConnectionGuidesPanel />
 
       {/* Option 1: Zero-Install Browser Folder (File System Access API + PWA) */}
       {(connectionTab === 'all' || connectionTab === 'browser') && (

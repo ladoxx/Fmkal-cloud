@@ -288,6 +288,167 @@ export class MailService {
     }
   }
 
+  /**
+   * Sends an HTML notification email to all active SUPER_ADMIN accounts when
+   * a user submits a Subscription Plan Upgrade Request.
+   */
+  async sendPlanUpgradeRequestEmail(params: {
+    requesterUsername: string;
+    requesterDisplayName: string;
+    requesterEmail: string;
+    currentPlan: string;
+    requestedPlan: string;
+    monthlyPriceKrw: number;
+    note: string | null;
+  }): Promise<void> {
+    const [smtp, sysConfig, superAdmins] = await Promise.all([
+      this.prisma.smtpConfig.findUnique({ where: { id: 'default' } }),
+      this.prisma.systemConfig.findUnique({
+        where: { id: 'default' },
+        select: { siteName: true },
+      }),
+      this.prisma.user.findMany({
+        where: { role: 'SUPER_ADMIN', isActive: true },
+        select: { email: true, displayName: true },
+      }),
+    ]);
+
+    if (!smtp?.isEnabled || !smtp.host || !smtp.fromEmail || superAdmins.length === 0) {
+      this.logger.debug(
+        'Skipping plan upgrade request email because SMTP is disabled or no active SUPER_ADMIN email exists.',
+      );
+      return;
+    }
+
+    const password = smtp.passwordEnc
+      ? this.crypto.decryptText(smtp.passwordEnc)
+      : '';
+    const siteName = sysConfig?.siteName ?? 'FMKAL Cloud';
+    const priceStr = `₩${params.monthlyPriceKrw.toLocaleString('ko-KR')} / ay`;
+    const timeStr = new Date().toLocaleString('tr-TR');
+
+    const subject = `[${siteName}] Yeni Plan Yükseltme Talebi: @${params.requesterUsername} → ${params.requestedPlan}`;
+    const html = `<!doctype html>
+<html lang="tr">
+<body style="margin:0;padding:24px;background:#0b1120;font-family:Arial,Helvetica,sans-serif;color:#e2e8f0;">
+  <div style="max-width:560px;margin:0 auto;background:#111827;border:1px solid #1e293b;border-radius:16px;padding:28px;">
+    <h2 style="margin:0 0 12px;color:#38bdf8;">${this.escapeHtml(siteName)} — Paket Yükseltme Talebi</h2>
+    <p style="margin:0 0 16px;line-height:1.6;">Bir kullanıcı abonelik paketini yükseltmek için Süper Admin onayınızı bekliyor:</p>
+    <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;padding:16px;font-size:13px;line-height:1.8;">
+      <div><strong>Kullanıcı:</strong> ${this.escapeHtml(params.requesterDisplayName)} (@${this.escapeHtml(params.requesterUsername)})</div>
+      <div><strong>E-posta:</strong> ${this.escapeHtml(params.requesterEmail)}</div>
+      <div><strong>Plan Değişikliği:</strong> ${this.escapeHtml(params.currentPlan)} &rarr; <strong style="color:#34d399;">${this.escapeHtml(params.requestedPlan)}</strong> (${this.escapeHtml(priceStr)})</div>
+      <div><strong>Kullanıcı Notu:</strong> ${params.note ? this.escapeHtml(params.note) : '—'}</div>
+      <div><strong>Talep Zamanı:</strong> ${this.escapeHtml(timeStr)}</div>
+    </div>
+    <p style="margin:18px 0 0;font-size:12px;color:#94a3b8;">Talebi onaylamak veya reddetmek için <strong>Süper Admin Paneli &rarr; Abonelikler &amp; Gelir</strong> sekmesini açabilirsiniz.</p>
+  </div>
+</body>
+</html>`;
+
+    const transporter = nodemailer.createTransport({
+      host: smtp.host,
+      port: smtp.port,
+      secure: smtp.secure,
+      auth:
+        smtp.username || password
+          ? { user: smtp.username, pass: password }
+          : undefined,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
+    });
+
+    const from = smtp.fromName
+      ? `"${smtp.fromName.replace(/"/g, '')}" <${smtp.fromEmail}>`
+      : smtp.fromEmail;
+
+    for (const admin of superAdmins) {
+      if (!admin.email) continue;
+      try {
+        await transporter.sendMail({
+          from,
+          to: admin.email,
+          subject: subject.replace(/[\r\n]/g, ' '),
+          html,
+        });
+      } catch (err) {
+        this.logger.warn(
+          `Failed to send upgrade request email to ${admin.email}: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    }
+  }
+
+  async sendPlanUpgradeDecisionEmail(params: {
+    toEmail: string;
+    displayName: string;
+    username: string;
+    requestedPlan: string;
+    approved: boolean;
+  }): Promise<void> {
+    const [smtp, sysConfig] = await Promise.all([
+      this.prisma.smtpConfig.findUnique({ where: { id: 'default' } }),
+      this.prisma.systemConfig.findUnique({
+        where: { id: 'default' },
+        select: { siteName: true },
+      }),
+    ]);
+
+    if (!smtp?.isEnabled || !smtp.host || !smtp.fromEmail || !params.toEmail) {
+      return;
+    }
+
+    const password = smtp.passwordEnc
+      ? this.crypto.decryptText(smtp.passwordEnc)
+      : '';
+    const siteName = sysConfig?.siteName ?? 'FMKAL Cloud';
+    const statusTitle = params.approved
+      ? `${params.requestedPlan} Paketiniz Onaylandı!`
+      : `${params.requestedPlan} Paket Talebiniz Reddedildi`;
+    const statusColor = params.approved ? '#34d399' : '#f87171';
+    const bodyText = params.approved
+      ? `Süper Admin talebinizi onayladı. <strong>${this.escapeHtml(params.requestedPlan)}</strong> paketinizin tüm özellikleri hesabınızda aktif edildi.`
+      : `<strong>${this.escapeHtml(params.requestedPlan)}</strong> paketi için gönderdiğiniz yükseltme talebi şu an için onaylanmadı. Detaylar için sistem yöneticisi ile iletişime geçebilirsiniz.`;
+
+    const transporter = nodemailer.createTransport({
+      host: smtp.host,
+      port: smtp.port,
+      secure: smtp.secure,
+      auth:
+        smtp.username || password
+          ? { user: smtp.username, pass: password }
+          : undefined,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
+    });
+
+    try {
+      await transporter.sendMail({
+        from: smtp.fromName
+          ? `"${smtp.fromName.replace(/"/g, '')}" <${smtp.fromEmail}>`
+          : smtp.fromEmail,
+        to: params.toEmail,
+        subject: `[${siteName}] ${statusTitle}`.replace(/[\r\n]/g, ' '),
+        html: `<!doctype html>
+<html lang="tr">
+<body style="margin:0;padding:24px;background:#0b1120;font-family:Arial,Helvetica,sans-serif;color:#e2e8f0;">
+  <div style="max-width:560px;margin:0 auto;background:#111827;border:1px solid #1e293b;border-radius:16px;padding:28px;">
+    <h2 style="margin:0 0 12px;color:${statusColor};">${this.escapeHtml(statusTitle)}</h2>
+    <p style="margin:0 0 14px;line-height:1.6;">Merhaba <strong>${this.escapeHtml(params.displayName)}</strong> (@${this.escapeHtml(params.username)}),</p>
+    <p style="margin:0 0 16px;line-height:1.6;">${bodyText}</p>
+  </div>
+</body>
+</html>`,
+      });
+    } catch (err) {
+      this.logger.warn(
+        `Failed to send upgrade decision email to ${params.toEmail}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
   private interpolateText(
     template: string,
     vars: Record<string, string>,

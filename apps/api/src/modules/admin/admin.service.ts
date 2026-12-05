@@ -1490,7 +1490,11 @@ export class AdminService {
   ): Promise<{ approved: boolean; id: string }> {
     const req = await this.prisma.planUpgradeRequest.findUnique({
       where: { id: requestId },
-      include: { user: { select: { id: true, username: true } } },
+      include: {
+        user: {
+          select: { id: true, username: true, displayName: true, email: true },
+        },
+      },
     });
 
     if (!req || req.status !== 'PENDING') {
@@ -1533,6 +1537,14 @@ export class AdminService {
       },
     );
 
+    void this.mailService.sendPlanUpgradeDecisionEmail({
+      toEmail: req.user.email,
+      displayName: req.user.displayName,
+      username: req.user.username,
+      requestedPlan: req.requestedPlan,
+      approved: true,
+    });
+
     return { approved: true, id: req.id };
   }
 
@@ -1543,7 +1555,11 @@ export class AdminService {
   ): Promise<{ rejected: boolean; id: string }> {
     const req = await this.prisma.planUpgradeRequest.findUnique({
       where: { id: requestId },
-      include: { user: { select: { id: true, username: true } } },
+      include: {
+        user: {
+          select: { id: true, username: true, displayName: true, email: true },
+        },
+      },
     });
 
     if (!req || req.status !== 'PENDING') {
@@ -1574,6 +1590,14 @@ export class AdminService {
         requestedPlan: req.requestedPlan,
       },
     );
+
+    void this.mailService.sendPlanUpgradeDecisionEmail({
+      toEmail: req.user.email,
+      displayName: req.user.displayName,
+      username: req.user.username,
+      requestedPlan: req.requestedPlan,
+      approved: false,
+    });
 
     return { rejected: true, id: req.id };
   }

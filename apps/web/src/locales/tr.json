@@ -1113,6 +1113,37 @@
       "tailscale": "2. Tailscale + WebDAV (Açık Kaynak)",
       "agent": "3. FMKAL Go Ajanı / Docker"
     },
+    "guides": {
+      "title": "Nasıl Kurulur? (3 Yöntem İçin Adım Adım Rehber)",
+      "subtitle": "İstediğiniz bağlantı yöntemini seçin ve 1 dakikada kendi PC depolamanızı bağlayın.",
+      "browser": {
+        "step1Title": "Chrome, Edge veya Brave ile giriş yapın (İsteğe bağlı PWA)",
+        "step1Desc": "Adres çubuğundaki 'Yükle' ikonuna basarak FMKAL'ı masaüstü uygulaması (PWA) olarak da sabitleyebilirsiniz.",
+        "step2Title": "'Klasör Bağla' butonuna tıklayın ve PC'nizden bir klasör seçin",
+        "step2Desc": "Tarayıcınızın kendi güvenlik penceresi açılır; yalnızca o klasöre okuma/yazma izni verirsiniz.",
+        "step3Title": "Anında kullanmaya başlayın",
+        "step3Desc": "Hiçbir .exe indirmeden dosya yükleyebilir, indirebilir, alt klasör oluşturabilir ve silebilirsiniz.",
+        "securityNote": "Güvenlik Garantisi: Dosyalar %100 kendi PC'nizde kalır, FMKAL sunucusuna yazılmaz ve tarayıcı yalnızca izin verdiğiniz klasörü görür."
+      },
+      "tailscale": {
+        "step1Title": "Resmi Tailscale ve Rclone araçlarını kurun",
+        "step1Desc": "FMKAL ajanı yerine dünyada milyonlarca kişinin kullandığı resmi açık kaynak Tailscale ve Rclone'u kurun:",
+        "step2Title": "Klasörünüzü WebDAV olarak açın ve Tailscale Funnel başlatın",
+        "step2Desc": "Aşağıdaki komutlarda kendi klasör yolunuzu ve güçlü bir parola belirleyin; Tailscale size otomatik HTTPS adresi (https://pc.tailxxxx.ts.net) verir:",
+        "step3Title": "FMKAL'da 'Tailscale / WebDAV Ekle' formunu doldurun",
+        "step3Desc": "Tailscale'ın verdiği HTTPS adresini, kullanıcı adını ve parolayı girip 'Test Et ve Bağla'ya tıklayın. PC'niz artık 7/24 bağlı!",
+        "securityNote": "Güvenlik Garantisi: Hiçbir FMKAL .exe dosyası kurulmaz. Bağlantı HTTPS + şifreli kimlik bilgileriyle doğrudan kendi PC'nize akar; sunucu diskine kaydedilmez."
+      },
+      "agent": {
+        "step1Title": "Sağ üstten 'Yeni Cihaz Bağla' butonuna tıklayın",
+        "step1Desc": "5 dakikalık tek kullanımlık eşleştirme kodunuzu üretin.",
+        "step2Title": "İşletim sisteminize uygun komutu çalıştırın (Windows / Linux / macOS / Docker)",
+        "step2Desc": "Açılan penceredeki tek satırlık kurulum komutunu kopyalayıp çalıştırın. İsterseniz Docker konteyneri ile yalnızca tek klasörü izole bağlayabilirsiniz.",
+        "step3Title": "Klasör izinlerini onaylayın — 7/24 E2E şifreli bulutunuz hazır",
+        "step3Desc": "Ajan arka planda çalışır, canlı boş disk alanını gösterir, otomatik klasör senkronizasyonu ve uçtan uca şifreleme (X25519 + AES-256-GCM) sunar.",
+        "securityNote": "Güvenlik Garantisi: Go ajanında komut çalıştırma (shell/exec) yoktur, sıkı klasör kafesi (fsjail) ile yalnızca izin verdiğiniz klasör içinde çalışır ve tek tıkla iptal edilebilir."
+      }
+    },
     "browserFolder": {
       "title": "Tarayıcı Klasörü (Kurulumsuz PC Depolama)",
       "zeroInstallBadge": "Kurulumsuz • Sıfır .exe",
