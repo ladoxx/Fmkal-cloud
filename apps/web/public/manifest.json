@@ -1,0 +1,17 @@
+{
+  "name": "FMKAL Cloud",
+  "short_name": "FMKAL",
+  "description": "Personal Distributed Cloud — Your PC, Your Storage, Zero Trust",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#060a0d",
+  "theme_color": "#060a0d",
+  "icons": [
+    {
+      "src": "/fmkal-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

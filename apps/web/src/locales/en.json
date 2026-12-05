@@ -237,6 +237,7 @@
     "copied": "Copied",
     "cancel": "Cancel",
     "save": "Save",
+    "create": "Create",
     "confirm": "Confirm",
     "back": "Back",
     "next": "Next",
@@ -332,6 +333,7 @@
     "title": "Files",
     "rootBreadcrumb": "All Files",
     "newFolder": "New Folder",
+    "upload": "Upload",
     "uploadFiles": "Upload Files",
     "uploadFolder": "Upload Folder",
     "dragDropHint": "Drag and drop files or folders here to upload.",
@@ -1105,6 +1107,41 @@
   },
   "devices": {
     "title": "My Devices",
+    "modes": {
+      "all": "All (3 Methods)",
+      "browser": "1. Browser Folder (Zero Install)",
+      "tailscale": "2. Tailscale + WebDAV (Open Source)",
+      "agent": "3. FMKAL Go Agent / Docker"
+    },
+    "browserFolder": {
+      "title": "Browser Local Folder (Zero-Install PC Storage)",
+      "zeroInstallBadge": "Zero Install • No .exe",
+      "subtitle": "Connect a folder directly via Chrome/Edge native permission dialog without installing any app; files stay 100% on your PC.",
+      "connectButton": "Connect Folder",
+      "openButton": "Open Folder",
+      "emptyState": "No browser folders connected yet. Click 'Connect Folder' to start in 5 seconds.",
+      "localSandboxNote": "Browser sandboxed (this folder only)",
+      "permissionDenied": "Folder permission was not granted.",
+      "readError": "Could not read folder. Please re-grant permission.",
+      "unsupportedHint": "Browser Local Folder requires Chrome, Edge, or Brave on desktop."
+    },
+    "webdav": {
+      "title": "Tailscale + WebDAV / Rclone Connector",
+      "openSourceBadge": "Open Source • 24/7",
+      "subtitle": "Prefer not to install the FMKAL agent? Connect your PC or NAS 24/7 using official Tailscale Funnel + Rclone / WebDAV.",
+      "addButton": "Add Tailscale / WebDAV",
+      "guideTitle": "2-Command Setup (Official Rclone + Tailscale Funnel)",
+      "nameLabel": "Connection Name",
+      "urlLabel": "Tailscale Funnel / WebDAV HTTPS URL",
+      "basePathLabel": "Subdirectory (Optional)",
+      "connectAndTest": "Test & Connect",
+      "addedSuccess": "Tailscale / WebDAV connection verified and added.",
+      "emptyState": "No Tailscale or WebDAV storage connected yet.",
+      "errors": {
+        "unreachable": "Could not reach WebDAV / Tailscale endpoint. Check the URL and ensure the service is running.",
+        "authFailed": "WebDAV username or password is incorrect."
+      }
+    },
     "subtitle": "Connect your computers and servers to your multi-device distributed personal cloud and manage folder permissions.",
     "refresh": "Refresh",
     "pairNewDevice": "Pair New Device",
@@ -1179,6 +1216,7 @@
       "upOneLevel": "Up one level",
       "uploadFiles": "Upload Files",
       "newFolder": "New Folder",
+    "upload": "Upload",
       "newFolderPlaceholder": "Folder name",
       "createFolder": "Create",
       "uploadingFile": "Uploading ({{current}}/{{total}}): {{name}}",

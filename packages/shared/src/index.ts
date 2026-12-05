@@ -274,6 +274,36 @@ export interface AddFamilyMemberRequest {
   readonly identifier: string;
 }
 
+export interface ExternalWebDavMountDto {
+  readonly id: string;
+  readonly name: string;
+  readonly endpointUrl: string;
+  readonly username: string;
+  readonly basePath: string;
+  readonly isTailscale: boolean;
+  readonly isActive: boolean;
+  readonly lastVerifiedAt: string | null;
+  readonly createdAt: string;
+}
+
+export interface CreateExternalWebDavMountRequest {
+  readonly name: string;
+  readonly endpointUrl: string;
+  readonly username?: string;
+  readonly password?: string;
+  readonly basePath?: string;
+  readonly isTailscale?: boolean;
+}
+
+export interface WebDavEntryDto {
+  readonly name: string;
+  readonly relativePath: string;
+  readonly isDir: boolean;
+  readonly sizeBytes: number;
+  readonly lastModified: string | null;
+  readonly contentType: string | null;
+}
+
 export enum AclPermission {
   READ = 'READ',
   WRITE = 'WRITE',

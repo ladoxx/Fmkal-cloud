@@ -146,6 +146,7 @@ model User {
   reviewedUpgradeReqs    PlanUpgradeRequest[] @relation("UpgradeReviewer")
   sentFamilyInvites      FamilyInvite[]       @relation("FamilyInviteOwner")
   receivedFamilyInvites  FamilyInvite[]       @relation("FamilyInviteTarget")
+  externalWebDavMounts   ExternalWebDavMount[]
   sessions               Session[]
   createdGroups    Group[]       @relation("GroupCreator")
   groupMemberships GroupMember[]
@@ -1176,4 +1177,28 @@ model FamilyInvite {
   @@index([ownerId, status])
   @@index([inviteeId, status])
   @@map("family_invites")
+}
+
+// ============================================================================
+// EXTERNAL WEBDAV / TAILSCALE FUNNEL MOUNTS (v2.0.1.9)
+// ============================================================================
+
+model ExternalWebDavMount {
+  id             String    @id @default(uuid())
+  ownerId        String    @map("owner_id")
+  name           String
+  endpointUrl    String    @map("endpoint_url")
+  username       String    @default("")
+  passwordEnc    String    @default("") @map("password_enc")
+  basePath       String    @default("/") @map("base_path")
+  isTailscale    Boolean   @default(true) @map("is_tailscale")
+  isActive       Boolean   @default(true) @map("is_active")
+  lastVerifiedAt DateTime? @map("last_verified_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, isActive])
+  @@map("external_webdav_mounts")
 }

@@ -237,6 +237,7 @@
     "copied": "Kopyalandı",
     "cancel": "İptal",
     "save": "Kaydet",
+    "create": "Oluştur",
     "confirm": "Onayla",
     "back": "Geri",
     "next": "İleri",
@@ -332,6 +333,7 @@
     "title": "Dosyalar",
     "rootBreadcrumb": "Tüm Dosyalar",
     "newFolder": "Yeni Klasör",
+    "upload": "Yükle",
     "uploadFiles": "Dosya Yükle",
     "uploadFolder": "Klasör Yükle",
     "dragDropHint": "Yüklemek için dosya veya klasörleri buraya sürükleyip bırakın.",
@@ -1105,6 +1107,41 @@
   },
   "devices": {
     "title": "Cihazlarım",
+    "modes": {
+      "all": "Tümü (3 Yöntem)",
+      "browser": "1. Tarayıcı Klasörü (Kurulumsuz)",
+      "tailscale": "2. Tailscale + WebDAV (Açık Kaynak)",
+      "agent": "3. FMKAL Go Ajanı / Docker"
+    },
+    "browserFolder": {
+      "title": "Tarayıcı Klasörü (Kurulumsuz PC Depolama)",
+      "zeroInstallBadge": "Kurulumsuz • Sıfır .exe",
+      "subtitle": "PC'nize hiçbir program kurmadan Chrome/Edge güvenlik penceresiyle doğrudan kendi klasörünüzü bağlayın; dosyalar %100 PC'nizde kalır.",
+      "connectButton": "Klasör Bağla",
+      "openButton": "Klasörü Aç",
+      "emptyState": "Henüz tarayıcı üzerinden bağlı bir klasör yok. 'Klasör Bağla' ile 5 saniyede başlayın.",
+      "localSandboxNote": "Tarayıcı güvenlik kafesi içinde (yalnızca bu klasör)",
+      "permissionDenied": "Klasör erişim izni verilmedi.",
+      "readError": "Klasör okunamadı. Lütfen izni yenileyin.",
+      "unsupportedHint": "Tarayıcı Klasörü özelliği Chrome, Edge veya Brave masaüstü tarayıcılarında desteklenir."
+    },
+    "webdav": {
+      "title": "Tailscale + WebDAV / Rclone Bağlantısı",
+      "openSourceBadge": "Açık Kaynak • 7/24",
+      "subtitle": "FMKAL ajanı kurmak istemiyorsanız resmi Tailscale Funnel + Rclone (veya NAS WebDAV) ile PC'nizdeki klasörü 7/24 bağlayın.",
+      "addButton": "Tailscale / WebDAV Ekle",
+      "guideTitle": "2 Komutta Kurulum (Resmi Rclone + Tailscale Funnel)",
+      "nameLabel": "Bağlantı Adı",
+      "urlLabel": "Tailscale Funnel / WebDAV HTTPS URL",
+      "basePathLabel": "Alt Dizin (Opsiyonel)",
+      "connectAndTest": "Test Et ve Bağla",
+      "addedSuccess": "Tailscale / WebDAV bağlantısı doğrulandı ve eklendi.",
+      "emptyState": "Henüz bağlı bir Tailscale veya WebDAV depolaması yok.",
+      "errors": {
+        "unreachable": "WebDAV / Tailscale adresine ulaşılamadı. Adresi ve servisin açık olduğunu kontrol edin.",
+        "authFailed": "WebDAV kullanıcı adı veya parolası hatalı."
+      }
+    },
     "subtitle": "Kişisel bilgisayarlarınızı ve sunucularınızı çok cihazlı dağıtık bulut havuzunuza bağlayın, klasör izinlerini yönetin.",
     "refresh": "Yenile",
     "pairNewDevice": "Yeni Cihaz Bağla",
@@ -1179,6 +1216,7 @@
       "upOneLevel": "Üst klasöre çık",
       "uploadFiles": "Dosya Yükle",
       "newFolder": "Yeni Klasör",
+    "upload": "Yükle",
       "newFolderPlaceholder": "Klasör adı",
       "createFolder": "Oluştur",
       "uploadingFile": "Yükleniyor ({{current}}/{{total}}): {{name}}",

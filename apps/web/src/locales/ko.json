@@ -237,6 +237,7 @@
     "copied": "복사됨",
     "cancel": "취소",
     "save": "저장",
+    "create": "생성",
     "confirm": "확인",
     "back": "이전",
     "next": "다음",
@@ -332,6 +333,7 @@
     "title": "파일",
     "rootBreadcrumb": "전체 파일",
     "newFolder": "새 폴더",
+    "upload": "업로드",
     "uploadFiles": "파일 업로드",
     "uploadFolder": "폴더 업로드",
     "dragDropHint": "업로드할 파일이나 폴더를 여기에 끌어다 놓으세요.",
@@ -1105,6 +1107,41 @@
   },
   "devices": {
     "title": "내 기기",
+    "modes": {
+      "all": "전체 (3가지 방식)",
+      "browser": "1. 브라우저 폴더 (무설치)",
+      "tailscale": "2. Tailscale + WebDAV (오픈소스)",
+      "agent": "3. FMKAL Go 에이전트 / Docker"
+    },
+    "browserFolder": {
+      "title": "브라우저 로컬 폴더 (무설치 PC 스토리지)",
+      "zeroInstallBadge": "무설치 • .exe 없음",
+      "subtitle": "프로그램을 설치하지 않고 Chrome/Edge 권한 창으로 PC 폴더를 직접 연결합니다. 파일은 100% 사용자 PC에 유지됩니다.",
+      "connectButton": "폴더 연결",
+      "openButton": "폴더 열기",
+      "emptyState": "연결된 브라우저 폴더가 없습니다. '폴더 연결'을 눌러 5초 만에 시작하세요.",
+      "localSandboxNote": "브라우저 샌드박스 보호 (선택한 폴더만)",
+      "permissionDenied": "폴더 접근 권한이 허용되지 않았습니다.",
+      "readError": "폴더를 읽을 수 없습니다. 권한을 다시 허용해 주세요.",
+      "unsupportedHint": "브라우저 로컬 폴더는 데스크톱 Chrome, Edge 또는 Brave에서 지원됩니다."
+    },
+    "webdav": {
+      "title": "Tailscale + WebDAV / Rclone 연결",
+      "openSourceBadge": "오픈소스 • 24/7",
+      "subtitle": "FMKAL 에이전트 없이 공식 Tailscale Funnel + Rclone(또는 NAS WebDAV)로 PC 폴더를 24시간 연결하세요.",
+      "addButton": "Tailscale / WebDAV 추가",
+      "guideTitle": "2줄 명령어 설정 (공식 Rclone + Tailscale Funnel)",
+      "nameLabel": "연결 이름",
+      "urlLabel": "Tailscale Funnel / WebDAV HTTPS URL",
+      "basePathLabel": "하위 경로 (선택)",
+      "connectAndTest": "테스트 및 연결",
+      "addedSuccess": "Tailscale / WebDAV 연결이 확인되어 추가되었습니다.",
+      "emptyState": "연결된 Tailscale 또는 WebDAV 스토리지가 없습니다.",
+      "errors": {
+        "unreachable": "WebDAV / Tailscale 주소에 연결할 수 없습니다. URL과 서비스 실행 여부를 확인하세요.",
+        "authFailed": "WebDAV 사용자 이름 또는 비밀번호가 올바르지 않습니다."
+      }
+    },
     "subtitle": "멀티 디바이스 분산 개인 클라우드에 컴퓨터와 서버를 연결하고 폴더 권한을 관리하세요.",
     "refresh": "새로고침",
     "pairNewDevice": "새 기기 연결",
@@ -1179,6 +1216,7 @@
       "upOneLevel": "상위 폴더로",
       "uploadFiles": "파일 업로드",
       "newFolder": "새 폴더",
+    "upload": "업로드",
       "newFolderPlaceholder": "폴더 이름",
       "createFolder": "만들기",
       "uploadingFile": "업로드 중 ({{current}}/{{total}}): {{name}}",

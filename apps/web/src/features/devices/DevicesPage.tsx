@@ -61,6 +61,8 @@ import {
   updateDeviceRoot,
 } from './devicesApi';
 import { DeviceFileBrowserModal } from './DeviceFileBrowserModal';
+import { BrowserFoldersPanel } from './BrowserFoldersPanel';
+import { TailscaleWebDavPanel } from './TailscaleWebDavPanel';
 import { FolderSyncPanel } from './FolderSyncPanel';
 import { PendingOperationsPanel } from './PendingOperationsPanel';
 import { probeDeviceP2PConnection } from './p2pClient';
@@ -247,6 +249,9 @@ export function DevicesPage() {
 
   const [devices, setDevices] = useState<StorageDeviceDto[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [connectionTab, setConnectionTab] = useState<
+    'all' | 'browser' | 'tailscale' | 'agent'
+  >('all');
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
@@ -763,7 +768,45 @@ export function DevicesPage() {
             <span>{t('devices.demoRestricted')}</span>
           </div>
         )}
+
+        {/* 3-Mode Connection Switcher: Browser Folder | Tailscale WebDAV | Go Agent */}
+        <div className="mt-4 pt-4 border-t border-[var(--fmkal-surface-divider)] flex flex-wrap items-center gap-2">
+          {(
+            [
+              { id: 'all', label: t('devices.modes.all') },
+              { id: 'browser', label: t('devices.modes.browser') },
+              { id: 'tailscale', label: t('devices.modes.tailscale') },
+              { id: 'agent', label: t('devices.modes.agent') },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setConnectionTab(tab.id)}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors cursor-pointer ${
+                connectionTab === tab.id
+                  ? 'bg-[var(--fmkal-surface-pill-active)] text-[var(--fmkal-text-on-pill)]'
+                  : 'text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)] bg-[var(--fmkal-surface-input)]'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </AmbientGlowCard>
+
+      {/* Option 1: Zero-Install Browser Folder (File System Access API + PWA) */}
+      {(connectionTab === 'all' || connectionTab === 'browser') && (
+        <BrowserFoldersPanel />
+      )}
+
+      {/* Option 2: Tailscale Funnel + WebDAV / Rclone (Zero FMKAL Agent) */}
+      {(connectionTab === 'all' || connectionTab === 'tailscale') &&
+        !isDemo && <TailscaleWebDavPanel />}
+
+      {/* Option 3: FMKAL Go Storage Agent / Docker */}
+      {(connectionTab === 'all' || connectionTab === 'agent') && (
+        <>
 
       {/* Summary Stats Bar */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -1436,6 +1479,9 @@ export function DevicesPage() {
             );
           })}
         </div>
+      )}
+
+        </>
       )}
 
       {/* Pairing Modal */}
