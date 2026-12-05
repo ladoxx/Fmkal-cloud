@@ -565,8 +565,9 @@
     },
     "support": {
       "reset2fa": "사용자의 2FA 인증 초기화",
-      "resetPassword": "임시 비밀번호 발급 및 세션 종료",
-      "tempPwShort": "임시 비번",
+      "resetPassword": "사용자의 이메일로 비밀번호 재설정 링크 전송",
+      "tempPwShort": "재설정 메일",
+      "resetEmailSentDone": "@{{username}} 사용자의 이메일로 비밀번호 재설정 링크를 전송했습니다(기존 비밀번호는 변경되지 않았습니다).",
       "revokeSessions": "이 사용자의 모든 세션 종료",
       "kickShort": "세션 종료",
       "revokeAllOthers": "나를 제외한 모든 세션 종료",

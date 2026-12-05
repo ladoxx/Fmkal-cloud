@@ -565,8 +565,9 @@
     },
     "support": {
       "reset2fa": "Reset user's 2FA authentication",
-      "resetPassword": "Generate temporary password & revoke sessions",
-      "tempPwShort": "Reset PW",
+      "resetPassword": "Send a password reset link to the user's email address",
+      "tempPwShort": "Reset Email",
+      "resetEmailSentDone": "Password reset email sent to @{{username}} (existing password was not modified).",
       "revokeSessions": "Revoke all active sessions for this user",
       "kickShort": "Kick",
       "revokeAllOthers": "Revoke All Other Sessions",

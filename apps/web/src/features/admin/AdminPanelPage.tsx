@@ -6,7 +6,6 @@ import {
   AlertTriangle,
   CheckCircle2,
   Code2,
-  Copy,
   Crown,
   Database,
   Download,
@@ -52,7 +51,6 @@ import type {
   AdminAuditLogItemDto,
   AdminBillingOverviewDto,
   AdminGroupDto,
-  AdminResetPasswordResponse,
   AdminSessionItemDto,
   AdminSystemSettingsDto,
   AdminUserItemDto,
@@ -252,10 +250,6 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
   const [userPlanFilter, setUserPlanFilter] = useState<string>('ALL');
   const [userStatusFilter, setUserStatusFilter] = useState<string>('ALL');
 
-  // Temporary password reset modal state
-  const [tempPasswordModal, setTempPasswordModal] =
-    useState<AdminResetPasswordResponse | null>(null);
-  const [tempPasswordCopied, setTempPasswordCopied] = useState<boolean>(false);
   const [actionToast, setActionToast] = useState<string | null>(null);
 
   // Audit filter state
@@ -665,9 +659,10 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
     setBannerError(null);
     setActionToast(null);
     try {
-      const res = await resetAdminUserPassword(target.id);
-      setTempPasswordCopied(false);
-      setTempPasswordModal(res);
+      await resetAdminUserPassword(target.id);
+      setActionToast(
+        t('admin.support.resetEmailSentDone', { username: target.username }),
+      );
       await loadAll();
     } catch (error: unknown) {
       setBannerError(resolveError(error));
@@ -3403,58 +3398,6 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
             </GlassButton>
           </div>
         </form>
-      </CyberGlassModal>
-
-      {/* Temporary Password One-Time Display Modal */}
-      <CyberGlassModal
-        open={tempPasswordModal !== null}
-        onClose={() => setTempPasswordModal(null)}
-        title={t('admin.support.tempPwModalTitle')}
-        subtitle={
-          tempPasswordModal ? `@${tempPasswordModal.username}` : undefined
-        }
-        headerIcon={<KeyRound size={18} />}
-      >
-        {tempPasswordModal && (
-          <div className="flex flex-col gap-4">
-            <p className="text-xs text-[var(--fmkal-text-secondary)]">
-              {t('admin.support.tempPwModalDesc')}
-            </p>
-            <div className="flex items-center justify-between gap-2 rounded-xl px-4 py-3 border border-[var(--fmkal-cyber-electric)]/50 bg-[var(--fmkal-surface-input)]">
-              <code className="text-base font-mono font-bold text-[var(--fmkal-cyber-electric)] select-all">
-                {tempPasswordModal.temporaryPassword}
-              </code>
-              <GlassButton
-                size="sm"
-                variant={tempPasswordCopied ? 'emerald' : 'primary'}
-                leftIcon={
-                  tempPasswordCopied ? (
-                    <CheckCircle2 size={14} />
-                  ) : (
-                    <Copy size={14} />
-                  )
-                }
-                onClick={() => {
-                  void navigator.clipboard.writeText(
-                    tempPasswordModal.temporaryPassword,
-                  );
-                  setTempPasswordCopied(true);
-                }}
-              >
-                {tempPasswordCopied ? t('common.copied') : t('common.copy')}
-              </GlassButton>
-            </div>
-            <div className="flex justify-end">
-              <GlassButton
-                size="sm"
-                variant="glass"
-                onClick={() => setTempPasswordModal(null)}
-              >
-                {t('common.close')}
-              </GlassButton>
-            </div>
-          </div>
-        )}
       </CyberGlassModal>
     </div>
   );

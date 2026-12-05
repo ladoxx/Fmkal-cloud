@@ -565,8 +565,9 @@
     },
     "support": {
       "reset2fa": "Kullanıcının 2FA doğrulamasını sıfırla",
-      "resetPassword": "Geçici parola oluştur ve oturumlarını kapat",
-      "tempPwShort": "Parola",
+      "resetPassword": "Kullanıcının e-posta adresine şifre sıfırlama bağlantısı gönder",
+      "tempPwShort": "Sıfırlama Maili",
+      "resetEmailSentDone": "@{{username}} kullanıcısının e-posta adresine şifre sıfırlama bağlantısı gönderildi (mevcut şifresi değiştirilmedi).",
       "revokeSessions": "Kullanıcının tüm oturumlarını sonlandır",
       "kickShort": "Oturum Kes",
       "revokeAllOthers": "Kendim Hariç Tüm Oturumları Kes",

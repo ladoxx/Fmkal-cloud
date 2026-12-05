@@ -30,9 +30,11 @@ import {
   type StoragePoolInfo,
   type SystemAnnouncementLevel,
 } from '@fmkal/shared';
+import { ConfigService } from '@nestjs/config';
 import type { User } from '@prisma/client';
 import * as fsp from 'fs/promises';
 import * as path from 'path';
+import { RedisSecurityService } from '../../common/redis-security.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
 import { AgentGatewayService } from '../devices/agent-gateway.service';
@@ -66,6 +68,8 @@ export class AdminService {
     private readonly mailService: MailService,
     private readonly storageEngine: StorageEngineService,
     private readonly agentGateway: AgentGatewayService,
+    private readonly redisSecurity: RedisSecurityService,
+    private readonly configService: ConfigService,
   ) {}
 
   // ==========================================================================
@@ -1649,7 +1653,13 @@ export class AdminService {
   ): Promise<AdminResetPasswordResponse> {
     const target = await this.prisma.user.findUnique({
       where: { id: targetUserId },
-      select: { id: true, username: true, role: true },
+      select: {
+        id: true,
+        username: true,
+        displayName: true,
+        email: true,
+        role: true,
+      },
     });
 
     if (!target) {
@@ -1659,31 +1669,49 @@ export class AdminService {
       });
     }
 
-    if (target.role === UserRole.SUPER_ADMIN) {
+    if (
+      target.role === UserRole.SUPER_ADMIN ||
+      target.role === UserRole.DEMO ||
+      !target.email
+    ) {
       throw new ForbiddenException({
         code: 'SUPER_ADMIN_IMMUTABLE',
         messageKey: 'admin.errors.superAdminImmutable',
       });
     }
 
-    const temporaryPassword = `FMK-${this.crypto.randomToken(7).slice(0, 10)}`;
-    const passwordHash = await this.crypto.hashSecret(temporaryPassword);
+    // Zero-Trust: Never overwrite password directly or expose a temp password to Super Admin.
+    // Send a 15-minute single-use PASSWORD_RESET email strictly to the user's own email.
+    const rawToken = this.crypto.randomToken(12);
+    const tokenHash = this.crypto.sha256(rawToken);
+    await this.redisSecurity.registerPasswordResetToken(
+      tokenHash,
+      target.id,
+      900,
+    );
 
-    await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({
-        where: { id: target.id },
-        data: { passwordHash },
-      });
+    const domain =
+      this.configService.get<string>('FMKAL_DOMAIN')?.trim() ||
+      'cloud.fmkal.com';
+    const resetUrl = `https://${domain}/?resetToken=${encodeURIComponent(rawToken)}`;
 
-      await tx.session.updateMany({
-        where: { userId: target.id, revokedAt: null },
-        data: { revokedAt: new Date() },
-      });
-    });
+    await this.mailService.sendTemplatedEmail(
+      target.email,
+      'PASSWORD_RESET',
+      {
+        username: target.username,
+        displayName: target.displayName,
+        code: rawToken,
+        resetUrl,
+        ipAddress: meta.ipAddress ?? '—',
+        userAgent: meta.userAgent ?? '—',
+      },
+      { throwOnDisabled: true },
+    );
 
     await this.writeAudit(
       actor,
-      'ADMIN_USER_PASSWORD_RESET',
+      'ADMIN_PASSWORD_RESET_EMAIL_SENT',
       'User',
       target.id,
       meta,
@@ -1693,7 +1721,7 @@ export class AdminService {
     return {
       userId: target.id,
       username: target.username,
-      temporaryPassword,
+      sent: true,
     };
   }
 

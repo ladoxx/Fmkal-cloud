@@ -263,7 +263,7 @@ export interface SystemAnnouncementDto {
 export interface AdminResetPasswordResponse {
   readonly userId: string;
   readonly username: string;
-  readonly temporaryPassword: string;
+  readonly sent: boolean;
 }
 
 export interface SelectSubscriptionPlanRequest {
