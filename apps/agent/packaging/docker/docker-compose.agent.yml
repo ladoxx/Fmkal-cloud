@@ -1,0 +1,50 @@
+# ==============================================================================
+# FMKAL Cloud v2 — Optional Server-as-Agent Docker Compose Overlay
+# ==============================================================================
+# Attach any Linux / Raspberry Pi (arm64/amd64) Docker host — or the FMKAL
+# server's own disk — as a normal, non-root (1001:1001) FMKAL Storage Agent.
+#
+# Quick Start:
+#   1. Choose the host directory to expose (must be readable/writable by 1001:1001):
+#        export FMKAL_AGENT_DATA_DIR=/mnt/storage
+#
+#   2. Pair the container with your FMKAL Cloud v2 account:
+#        docker compose -f apps/agent/packaging/docker/docker-compose.agent.yml \
+#          run --rm fmkal-agent pair FMKAL-XXXX-XXXX \
+#          --server https://cloud.fmkal.com --name "Server Disk"
+#
+#   3. Locally authorize the mounted /data folder inside the container:
+#        docker compose -f apps/agent/packaging/docker/docker-compose.agent.yml \
+#          run --rm fmkal-agent add-folder /data --label "Server Disk"
+#
+#   4. Start the agent in the background:
+#        docker compose -f apps/agent/packaging/docker/docker-compose.agent.yml up -d
+# ==============================================================================
+
+services:
+  fmkal-agent:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    image: ${FMKAL_AGENT_IMAGE:-fmkal-agent:2.0.1.0}
+    container_name: ${FMKAL_AGENT_CONTAINER_NAME:-fmkal-agent}
+    restart: unless-stopped
+    user: "1001:1001"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    environment:
+      FMKAL_AGENT_CONFIG: /config/config.json
+      TZ: ${TZ:-UTC}
+    volumes:
+      # Persistent Ed25519 identity & locally authorized folder config (0600)
+      - fmkal_agent_config:/config
+      # Chosen host folder exposed to fsjail (normal readable files on host disk)
+      - ${FMKAL_AGENT_DATA_DIR:-./storage}:/data:${FMKAL_AGENT_DATA_MODE:-rw}
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=64m,uid=1001,gid=1001
+
+volumes:
+  fmkal_agent_config:

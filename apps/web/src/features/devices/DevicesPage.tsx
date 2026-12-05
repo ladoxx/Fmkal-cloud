@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import {
   AlertTriangle,
   Ban,
+  Box,
   Check,
   Clock,
   Copy,
@@ -75,6 +76,91 @@ interface AddFolderFormState {
 type ConfirmAction =
   | { readonly type: 'revoke'; readonly device: StorageDeviceDto }
   | { readonly type: 'delete'; readonly device: StorageDeviceDto };
+
+type AgentPlatform = 'windows' | 'linux' | 'macos' | 'docker';
+type PairingCopyKey = 'code' | 'install' | 'pair' | 'folder';
+
+interface PlatformTabDef {
+  readonly id: AgentPlatform;
+  readonly label: string;
+}
+
+const AGENT_PLATFORMS: readonly PlatformTabDef[] = [
+  { id: 'windows', label: 'Windows' },
+  { id: 'linux', label: 'Linux / Raspberry Pi' },
+  { id: 'macos', label: 'macOS' },
+  { id: 'docker', label: 'Docker' },
+];
+
+function detectDefaultPlatform(): AgentPlatform {
+  if (typeof navigator === 'undefined') {
+    return 'windows';
+  }
+  const ua = navigator.userAgent.toLowerCase();
+  if (ua.includes('mac')) {
+    return 'macos';
+  }
+  if (ua.includes('linux')) {
+    return 'linux';
+  }
+  return 'windows';
+}
+
+function getPlatformCommands(
+  platform: AgentPlatform,
+  code: string,
+  serverOrigin: string,
+): {
+  readonly install: string;
+  readonly pair: string;
+  readonly folder: string;
+} {
+  switch (platform) {
+    case 'windows':
+      return {
+        install:
+          'powershell -ExecutionPolicy Bypass -File .\\apps\\agent\\packaging\\windows\\install-windows.ps1',
+        pair: `fmkal-agent pair ${code} --server ${serverOrigin} --name "My Windows PC"`,
+        folder:
+          'fmkal-agent add-folder D:\\FMKAL --label "Storage"\nfmkal-agent start',
+      };
+    case 'linux':
+      return {
+        install: 'bash ./apps/agent/packaging/linux/install-linux.sh',
+        pair: `fmkal-agent pair ${code} --server ${serverOrigin} --name "My Linux / Pi"`,
+        folder:
+          'fmkal-agent add-folder /mnt/storage --label "Storage"\nsystemctl --user restart fmkal-agent',
+      };
+    case 'macos':
+      return {
+        install: 'bash ./apps/agent/packaging/macos/install-macos.sh',
+        pair: `fmkal-agent pair ${code} --server ${serverOrigin} --name "My Mac"`,
+        folder:
+          'fmkal-agent add-folder ~/FMKAL --label "Storage"\nfmkal-agent start',
+      };
+    case 'docker':
+      return {
+        install:
+          'docker compose -f apps/agent/packaging/docker/docker-compose.agent.yml build',
+        pair: `docker compose -f apps/agent/packaging/docker/docker-compose.agent.yml run --rm fmkal-agent pair ${code} --server ${serverOrigin} --name "Docker Agent"`,
+        folder:
+          'docker compose -f apps/agent/packaging/docker/docker-compose.agent.yml run --rm fmkal-agent add-folder /data --label "Storage"\ndocker compose -f apps/agent/packaging/docker/docker-compose.agent.yml up -d',
+      };
+  }
+}
+
+function renderPlatformIcon(platform: AgentPlatform) {
+  switch (platform) {
+    case 'windows':
+      return <Monitor size={14} aria-hidden="true" />;
+    case 'linux':
+      return <Server size={14} aria-hidden="true" />;
+    case 'macos':
+      return <Laptop size={14} aria-hidden="true" />;
+    case 'docker':
+      return <Box size={14} aria-hidden="true" />;
+  }
+}
 
 const STORAGE_MODES: readonly DeviceStorageMode[] = [
   DeviceStorageMode.DEVICE_ONLY,
@@ -170,7 +256,10 @@ export function DevicesPage() {
   const [pairingData, setPairingData] =
     useState<CreatePairingCodeResponse | null>(null);
   const [pairingError, setPairingError] = useState<string | null>(null);
-  const [copiedKey, setCopiedKey] = useState<'code' | 'command' | null>(null);
+  const [copiedKey, setCopiedKey] = useState<PairingCopyKey | null>(null);
+  const [selectedPlatform, setSelectedPlatform] = useState<AgentPlatform>(
+    detectDefaultPlatform,
+  );
 
   // Inline rename state
   const [editingDeviceId, setEditingDeviceId] = useState<string | null>(null);
@@ -337,13 +426,16 @@ export function DevicesPage() {
       ? window.location.origin
       : 'https://cloud.fmkal.com';
 
-  const pairingCommand = pairingData
-    ? `fmkal-agent pair ${pairingData.code} --server ${serverOrigin}`
-    : '';
+  const platformCommands = useMemo(() => {
+    if (!pairingData) {
+      return null;
+    }
+    return getPlatformCommands(selectedPlatform, pairingData.code, serverOrigin);
+  }, [pairingData, selectedPlatform, serverOrigin]);
 
   const handleCopyText = async (
     text: string,
-    key: 'code' | 'command',
+    key: PairingCopyKey,
   ): Promise<void> => {
     try {
       await navigator.clipboard.writeText(text);
@@ -617,9 +709,14 @@ export function DevicesPage() {
               <Laptop size={22} aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <h1 className="text-xl md:text-2xl font-bold tracking-tight text-[var(--fmkal-text-primary)]">
-                {t('devices.title')}
-              </h1>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-xl md:text-2xl font-bold tracking-tight text-[var(--fmkal-text-primary)]">
+                  {t('devices.title')}
+                </h1>
+                <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold bg-[var(--fmkal-accent-electric-soft)] border border-[var(--fmkal-accent-electric)]/30 text-[var(--fmkal-accent-electric)]">
+                  FMKAL Cloud v2.0.1.0
+                </span>
+              </div>
               <p className="mt-1 text-sm text-[var(--fmkal-text-secondary)]">
                 {t('devices.subtitle')}
               </p>
@@ -1346,7 +1443,7 @@ export function DevicesPage() {
         title={t('devices.pairingModalTitle')}
         subtitle={t('devices.pairingModalSubtitle')}
         headerIcon={<Laptop size={20} aria-hidden="true" />}
-        maxWidth="md"
+        maxWidth="lg"
         state={pairingError ? 'error' : pairingLoading ? 'verifying' : 'default'}
         footer={
           <div className="flex flex-wrap items-center justify-between gap-2 w-full">
@@ -1416,40 +1513,98 @@ export function DevicesPage() {
                 </div>
               </div>
 
-              {/* Copyable Go Storage Agent Command */}
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fmkal-text-secondary)]">
-                  <Terminal size={13} aria-hidden="true" />
-                  <span>{t('devices.pairingCommandLabel')}</span>
+              {/* Platform Quick-Setup Guide (4-Tab Selector) */}
+              {platformCommands && (
+                <div className="flex flex-col gap-3">
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--fmkal-text-secondary)]">
+                      <Terminal size={13} aria-hidden="true" />
+                      <span>{t('devices.pairing.platformLabel')}</span>
+                    </div>
+                    <div
+                      role="tablist"
+                      aria-label={t('devices.pairing.platformLabel')}
+                      className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)]"
+                    >
+                      {AGENT_PLATFORMS.map((platform) => {
+                        const isSelected = selectedPlatform === platform.id;
+                        return (
+                          <button
+                            key={platform.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isSelected}
+                            onClick={() => setSelectedPlatform(platform.id)}
+                            className={`inline-flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium transition-all cursor-pointer ${
+                              isSelected
+                                ? 'bg-[var(--fmkal-accent-electric-soft)] text-[var(--fmkal-accent-electric)] border border-[var(--fmkal-accent-electric)]/40 shadow-sm'
+                                : 'text-[var(--fmkal-text-secondary)] hover:text-[var(--fmkal-text-primary)] hover:bg-[var(--fmkal-surface-pill-hover)] border border-transparent'
+                            }`}
+                          >
+                            {renderPlatformIcon(platform.id)}
+                            <span className="truncate">{platform.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Step 1: Install / Build */}
+                  {(
+                    [
+                      {
+                        key: 'install' as const,
+                        label: t('devices.pairing.stepInstall'),
+                        command: platformCommands.install,
+                      },
+                      {
+                        key: 'pair' as const,
+                        label: t('devices.pairing.stepPair'),
+                        command: platformCommands.pair,
+                      },
+                      {
+                        key: 'folder' as const,
+                        label: t('devices.pairing.stepFolder'),
+                        command: platformCommands.folder,
+                      },
+                    ] as const
+                  ).map((step) => (
+                    <div key={step.key} className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-[var(--fmkal-text-secondary)]">
+                        {step.label}
+                      </span>
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5 rounded-xl p-3 bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)]">
+                        <pre className="text-xs font-mono text-[var(--fmkal-text-primary)] whitespace-pre-wrap break-all select-all flex-1 m-0 leading-relaxed">
+                          <code>{step.command}</code>
+                        </pre>
+                        <GlassButton
+                          variant="glass"
+                          size="sm"
+                          onClick={() =>
+                            void handleCopyText(step.command, step.key)
+                          }
+                          className="shrink-0 self-end sm:self-start"
+                          leftIcon={
+                            copiedKey === step.key ? (
+                              <Check size={14} aria-hidden="true" />
+                            ) : (
+                              <Copy size={14} aria-hidden="true" />
+                            )
+                          }
+                        >
+                          {copiedKey === step.key
+                            ? t('devices.copied')
+                            : t('devices.copyCommand')}
+                        </GlassButton>
+                      </div>
+                    </div>
+                  ))}
+
+                  <p className="text-xs text-[var(--fmkal-text-muted)]">
+                    {t('devices.pairingCommandHint')}
+                  </p>
                 </div>
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 rounded-xl p-3 bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)]">
-                  <code className="text-xs font-mono text-[var(--fmkal-text-primary)] break-all select-all flex-1">
-                    {pairingCommand}
-                  </code>
-                  <GlassButton
-                    variant="glass"
-                    size="sm"
-                    onClick={() =>
-                      void handleCopyText(pairingCommand, 'command')
-                    }
-                    className="shrink-0 self-end sm:self-center"
-                    leftIcon={
-                      copiedKey === 'command' ? (
-                        <Check size={14} aria-hidden="true" />
-                      ) : (
-                        <Copy size={14} aria-hidden="true" />
-                      )
-                    }
-                  >
-                    {copiedKey === 'command'
-                      ? t('devices.copied')
-                      : t('devices.copyCommand')}
-                  </GlassButton>
-                </div>
-                <p className="text-xs text-[var(--fmkal-text-muted)]">
-                  {t('devices.pairingCommandHint')}
-                </p>
-              </div>
+              )}
 
               {/* Expiry Timestamp */}
               <div className="flex items-center gap-2 text-xs text-[var(--fmkal-text-secondary)] pt-1">

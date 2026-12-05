@@ -925,6 +925,12 @@
     "copyCode": "Kodu Kopyala",
     "copyCommand": "Komutu Kopyala",
     "copied": "Kopyalandı",
+    "pairing": {
+      "platformLabel": "Platform Seçin",
+      "stepInstall": "1. Ajanı Derle / Kur",
+      "stepPair": "2. Cihazı Eşleştir",
+      "stepFolder": "3. Klasör Yetkilendir ve Başlat"
+    },
     "confirmRevokeTitle": "Cihaz Erişimi İptal Edilsin mi?",
     "confirmRevokeDesc": "\"{{name}}\" cihazının bulut erişimi anında kesilecek ve kimlik bilgileri geçersiz kılınacaktır.",
     "confirmDeleteTitle": "Cihaz Kalıcı Olarak Silinsin mi?",

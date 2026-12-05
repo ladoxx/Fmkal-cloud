@@ -925,6 +925,12 @@
     "copyCode": "코드 복사",
     "copyCommand": "명령어 복사",
     "copied": "복사됨",
+    "pairing": {
+      "platformLabel": "플랫폼 선택",
+      "stepInstall": "1. 에이전트 빌드 / 설치",
+      "stepPair": "2. 기기 페어링",
+      "stepFolder": "3. 폴더 권한 부여 및 시작"
+    },
     "confirmRevokeTitle": "기기 접근을 해제할까요?",
     "confirmRevokeDesc": "\"{{name}}\" 기기의 클라우드 접근이 즉시 차단되고 자격 증명이 무효화됩니다.",
     "confirmDeleteTitle": "기기를 영구 삭제할까요?",

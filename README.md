@@ -1,61 +1,172 @@
-# FMKAL Cloud
+# FMKAL Cloud v2 (`v2.0.1.0`)
 
-**FMKAL Cloud**, Ubuntu ev sunucuları ve kendi donanımınız (self-hosted) için sıfırdan tasarlanmış; güvenlik, gizlilik, çoklu ortam ve üretkenlik odaklı kişisel bulut platformudur.
+**FMKAL Cloud v2**, bilgisayarlarınızı, ev sunucularınızı, harici disklerinizi ve Raspberry Pi cihazlarınızı tek bir güvenli, dağıtık kişisel buluta dönüştüren **çok cihazlı kişisel bulut platformudur**.
 
----
-
-## 1. FMKAL Cloud Özeti
-
-Uçtan uca sıkı TypeScript (`apps/api`, `apps/web`, `apps/mobile`, `packages/shared`) mimarisiyle geliştirilen temel özellikler:
-
-- **Glassy Dashboard & Tema Motoru:** CSS değişkenleriyle yönetilen Koyu Glassy ve Açık Glassy temaları, canlı depolama/kota göstergeleri, son dosyalar ve hızlı kısayollar.
-- **Esnek Depolama Havuzları (Harici SSD & PC Klasörü + Mount Guard):** Kullanıcı dosyaları (`FMKAL/users/<user>`) harici SSD/disk üzerinde veya doğrudan sunucu PC'nizdeki bir klasörde (ör. `/home/mert/fmkal-cloud`) saklanabilir. Harici disklerde her yazma öncesi `.fmkal-mount` işaretçisi doğrulanır; disk bağlı değilse ana sistem SSD'sine **asla** yazılmaz. Disk yönetimi Süper Admin ayarlarından canlı olarak yönetilebilir.
-- **Süper Admin Hiyerarşisi & Değişiklik Onay Şifresi:** Tek giriş ekranı üzerinden çalışır. İlk kurulumla oluşan kalıcı Süper Admin silinemez veya yetkisi düşürülemez; diğer yöneticilerin yapacağı tüm kritik sistem değişiklikleri Argon2 hashli **Değişiklik Onay Şifresi** doğrulaması gerektirir.
-- **Kimlik Doğrulama, Şifremi Unuttum & Özelleştirilebilir SMTP HTML Şablonları:** Beni Hatırla, 2FA (TOTP), tek kullanımlık e-posta tabanlı **Şifremi Unuttum / Parola Sıfırlama** akışı ve yalnızca Süper Admin tarafından yönetilen **SMTP HTML Şablon Editörü** (Şifremi Unuttum, Giriş Bildirimi, 2FA Bildirimi ve Hatırlatma e-postalarını canlı önizleme ile siteden düzenleme).
-- **5 Katmanlı İzole Demo Sandbox:** `DEMO` rolü ile 2 GB kota sınırı, `noexec,nosuid,nodev` korumalı izole volume (`tmpfs`), Magic Bytes doğrulaması, görsel re-encode (EXIF/payload temizliği), ClamAV taraması ve **her 1 saatte otomatik sıfırlama**.
-- **Medya & Dosya Merkezi:** Kişisel Dosyalar, Fotoğraflar, Video Merkezi, Müzik ve E-Kitaplar modülleri ile tek panelden medya oynatma ve arşiv yönetimi.
-- **Private Vault & Password Vault:** Kullanıcıya özel ekstra PIN/parola ile türetilen anahtar üzerinden **AES-256-GCM** şifreli dosya kasası (`FMKAL/.vault`) ve yüksek güvenlikli parola kasası.
-- **Sahiplik Bazlı Paylaşım (ACL) & Üretkenlik:** Paylaşılan klasörler sahibinin dizininde kalır; yalnızca Kişilerim, Grup üyeleri veya tam `@kullaniciadi`/e-posta eşleşmesi ile `READ/WRITE/EDIT/DELETE` yetkisi verilir. Notlar, Takvim, Görevler, Yer İmleri, Pano, Sohbet ve OnlyOffice entegrasyonu içerir.
-- **3 Dil Desteği (i18n):** Tüm arayüz ve bildirimler yerleşik olarak **Türkçe (`tr`)**, **İngilizce (`en`)** ve **Korece (`ko`)** dil paketleriyle çalışır.
-- **React Native Mobil Uygulama (`apps/mobile`):** Expo tabanlı iOS/Android istemcisi ile bulut dosyalarına, medyaya ve kasaya mobil erişim.
-- **Donanım Bağımsız & Non-Root Docker Mimarisi:** Tüm uygulama konteynerleri `non-root` (`1001:1001`) çalışır ve Coolify / Docker Compose ile tek tıkla kurulabilir. Standart CPU varsayılandır; NVIDIA GPU (NVENC) opsiyoneldir.
+> **Sürüm & Geri Dönüş (Rollback) Notu:** Klasik tek sunuculu **FMKAL Cloud v1** mimarisi `v1` dalında (branch) ve **`v1.0.0.0`** etiketiyle (tag) korunmaktadır. Gerekirse tek komutla geri dönebilirsiniz: `git checkout v1` veya `git checkout v1.0.0.0`.
 
 ---
 
-## 2. Ubuntu + Docker + Harici SSD Hızlı Kurulum
+## 1. Mimari: Control Plane vs Data Plane
+
+FMKAL Cloud v2, kontrol katmanını ve dosya depolama katmanını birbirinden tamamen ayırır:
+
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│                    Control Plane (cloud.fmkal.com)                      │
+│  apps/web (Glassy React) · apps/api (NestJS) · PostgreSQL · Redis       │
+│  • Kimlik doğrulama, cihaz eşleştirme, metadata önbelleği               │
+│  • Çevrimdışı işlem kuyruğu, klasör senkronizasyon orkestrasyonu        │
+│  • Genel cihaz paylaşım linkleri & WebRTC/STUN/TURN sinyalleşme         │
+└───────────────────────────────┬─────────────────────────────────────────┘
+                                │  P2P STUN/ICE  veya  E2E X25519/AES-256-GCM Relay + Coturn TURN
+        ┌───────────────────────┼───────────────────────┐
+        ▼                       ▼                       ▼
+┌────────────────┐     ┌─────────────────┐     ┌─────────────────┐
+│  Windows PC    │     │ Linux / RPi ARM │     │  macOS / Docker │
+│  fmkal-agent   │     │   fmkal-agent   │     │   fmkal-agent   │
+│  (Go Data Plane)     │ (Go Data Plane) │     │ (Go Data Plane) │
+└────────────────┘     └─────────────────┘     └─────────────────┘
+```
+
+- **Control Plane (`cloud.fmkal.com`):** NestJS API (`apps/api`), Glassy Web Arayüzü (`apps/web`), PostgreSQL ve Redis bileşenlerinden oluşur. Kullanıcı kimlik doğrulaması, tek kullanımlık cihaz eşleştirme, önbellekli dosya dizini, çevrimdışı işlem kuyruğu, senkronizasyon koordinasyonu ve sinyalleşmeyi yönetir.
+- **Data Plane (`apps/agent` — Go Storage Agent):** Harici bağımlılığı olmayan saf Go 1.22+ (`CGO_ENABLED=0`) ajanıdır.
+  - **Yerel Öncelikli İzin (Local-First Consent):** Yalnızca yerel `~/.fmkal-agent/config.json` dosyasında `add-folder` ile yetkilendirdiğiniz dizinlere erişir.
+  - **Sıkı Klasör İzolasyonu (`fsjail`):** `..` dizin çıkışı (path traversal) ve dışarıyı gösteren symlink kaçışlarını engeller.
+  - **Ed25519 Cihaz Kimliği:** Her cihaz eşleştirme sırasında kendi Ed25519 anahtar çiftini üretir; özel anahtar cihazdan asla çıkmaz.
+  - **Normal Okunabilir Dosyalar:** Dosyalarınız diskinizde şifrelenmemiş, standart dosya formatında kalır.
+
+---
+
+## 2. Üç Depolama Modu
+
+Her bağlı cihaz, **Cihazlarım (`My Devices`)** panelinden anlık olarak üç moddan birine geçirilebilir:
+
+1. **Device Storage (`DEVICE_ONLY` — Yalnızca Cihaz):** Dosyalar yalnızca o cihazda tutulur. Web panelinden doğrudan cihaza göz atabilir, dosya yükleyebilir, indirebilir, yeniden adlandırabilir ve silebilirsiniz.
+2. **Distributed Storage Pool (`DISTRIBUTED` — Dağıtık Depolama Havuzu):** Tüm bağlı cihazlarınızdaki klasörler **Tüm Cihazlar (Birleşik Havuz)** görünümünde tek bir bulut havuzu olarak birleştirilir. Otomatik yerleştirme politikası (en fazla boş alana sahip çevrimiçi yazılabilir cihaz) veya manuel hedef seçimi ile yükleme yapılır.
+3. **Folder Sync (`SYNC` — Klasör Senkronizasyonu):** Birden fazla cihazdaki klasörleri senkronizasyon gruplarıyla **Çift Yönlü (`Bidirectional`)**, **Sadece Gönder (`Send Only`)** veya **Sadece Al (`Receive Only`)** olarak eşitler. Çakışma politikaları: **İkisini de Koru (`Keep Both`)** veya **En Yeni Kazansın (`Newest Wins`)**.
+
+---
+
+## 3. Güvenlik, Dayanıklılık ve Aktarım Özellikleri
+
+- **Çevrimdışı İşlem Kuyruğu & Çakışma Koruması (Offline Operations Queue):** Cihaz çevrimdışıyken önbellekteki dosya listesi görüntülenmeye devam eder; yazılabilir klasörlerde oluşturulan `mkdir`, `move/rename` ve `delete` işlemleri güvenle kuyruğa alınır. Cihaz tekrar bağlandığında otomatik uygulanır ve çakışmalar (`targetMissingOnDevice`, `targetModifiedOnDevice`, `destinationAlreadyExists`, `authorizationRevoked`) raporlanır.
+- **P2P STUN/ICE + Zero-Knowledge E2E Relay + Coturn TURN:** Doğrudan P2P bağlantı için STUN/ICE keşfi yapılır. NAT arkasındaki cihazlarda **Coturn TURN** (`infra/coturn/turnserver.conf`) ve **Zero-Knowledge X25519 + AES-256-GCM** uçtan uca şifreli (E2E) relay devreye girer — kontrol sunucusu aktarılan dosya içeriğini okuyamaz.
+- **Medya Önizleme & Genel Cihaz Paylaşım Linkleri:** Uzak cihazlardaki görsel, video, ses, PDF ve metin dosyaları tarayıcıda doğrudan önizlenebilir. Tek tıkla parola korumalı, süreli (`24 saat` / `7 gün` / `30 gün` / `Süresiz`) ve indirme limitli genel paylaşım linkleri (`/s/device/...`) oluşturulabilir.
+- **Glassy UI, 3 Dil & Çift Tema:** Koyu Glassy ve Açık Glassy temaları, yerleşik **Türkçe (`tr`)**, **İngilizce (`en`)** ve **Korece (`ko`)** dil paketleri.
+- **Private Vault, Password Vault, 2FA & İzole Demo Sandbox:** AES-256-GCM şifreli özel kasa, Süper Admin Değişiklik Onay Şifresi (Master PIN), 2FA, SMTP şablonları, 5 katmanlı izole Demo Sandbox ve klasik sunucu depolama modülleri (Fotoğraflar, Video Merkezi, Müzik, E-Kitaplar, Belgeler, Üretkenlik, Sohbet) tam uyumlu biçimde dahildir.
+
+---
+
+## 4. Çoklu Platform Go Storage Agent Kurulumu (`apps/agent`)
+
+Web panelinde **Cihazlarım → Yeni Cihaz Bağla** modalını açtığınızda tek kullanımlık eşleştirme kodunuz (`FMKAL-XXXX-XXXX`) ve seçtiğiniz işletim sistemine özel kopyalanabilir kurulum komutları otomatik hazırlanır.
+
+### Windows (`windows/amd64` — PowerShell)
+
+```powershell
+# 1. Derle (Go 1.22+, CGO gerektirmez)
+cd apps\agent
+$env:CGO_ENABLED="0"
+go build -trimpath -ldflags="-s -w" -o fmkal-agent.exe .\cmd\fmkal-agent
+
+# 2. Eşleştir
+.\fmkal-agent.exe pair FMKAL-XXXX-XXXX --server https://cloud.fmkal.com --name "My Windows PC"
+
+# 3. Klasör yetkilendir ve başlat
+.\fmkal-agent.exe add-folder D:\FMKAL --label "Storage"
+.\fmkal-agent.exe start
+```
+
+### macOS (Apple Silicon `darwin/arm64` & Intel `darwin/amd64`)
+
+```bash
+# 1. Derle ve kur
+cd apps/agent
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /usr/local/bin/fmkal-agent ./cmd/fmkal-agent
+
+# 2. Eşleştir
+fmkal-agent pair FMKAL-XXXX-XXXX --server https://cloud.fmkal.com --name "My Mac"
+
+# 3. Klasör yetkilendir ve başlat
+fmkal-agent add-folder ~/FMKAL --label "Storage" && fmkal-agent start
+```
+
+### Linux (`linux/amd64`)
+
+```bash
+# 1. Derle ve kur
+cd apps/agent
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /usr/local/bin/fmkal-agent ./cmd/fmkal-agent
+
+# 2. Eşleştir
+fmkal-agent pair FMKAL-XXXX-XXXX --server https://cloud.fmkal.com --name "My Linux Server"
+
+# 3. Klasör yetkilendir ve başlat
+fmkal-agent add-folder /mnt/storage --label "Storage" && fmkal-agent start
+```
+
+### Raspberry Pi (64-bit ARM — `linux/arm64`)
+
+```bash
+# 1. Raspberry Pi üzerinde veya çapraz derleme ile (cross-compile)
+cd apps/agent
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/fmkal-agent-linux-arm64 ./cmd/fmkal-agent
+
+# 2. Eşleştir, klasör yetkilendir ve başlat
+./fmkal-agent-linux-arm64 pair FMKAL-XXXX-XXXX --server https://cloud.fmkal.com --name "Raspberry Pi"
+./fmkal-agent-linux-arm64 add-folder /mnt/external-ssd --label "Pi SSD"
+./fmkal-agent-linux-arm64 start
+```
+
+### Docker (`apps/agent/Dockerfile`)
+
+```bash
+# 1. İmajı oluştur
+docker build -t fmkal-agent:v2 ./apps/agent
+
+# 2. Eşleştir (kalıcı yapılandırma hacmi ile)
+docker run --rm \
+  -v fmkal-agent-cfg:/home/fmkal/.fmkal-agent \
+  fmkal-agent:v2 pair FMKAL-XXXX-XXXX --server https://cloud.fmkal.com --name "Docker Agent"
+
+# 3. Klasör yetkilendir
+docker run --rm \
+  -v fmkal-agent-cfg:/home/fmkal/.fmkal-agent \
+  -v /mnt/storage:/data \
+  fmkal-agent:v2 add-folder /data --label "Storage"
+
+# 4. Arka planda sürekli çalıştır
+docker run -d --name fmkal-agent --restart unless-stopped \
+  -v fmkal-agent-cfg:/home/fmkal/.fmkal-agent \
+  -v /mnt/storage:/data \
+  fmkal-agent:v2 start
+```
+
+> **İpucu:** Tüm platform ikililerini tek seferde derlemek için `cd apps/agent && make build-all` komutunu kullanabilirsiniz. Ayrıntılar için [`apps/agent/README.md`](./apps/agent/README.md) dosyasına bakın.
+
+---
+
+## 5. Control Plane Sunucu Kurulumu (Ubuntu + Docker Compose)
 
 ### Gereksinimler
 
-- Ubuntu 22.04+ (veya Docker Engine destekleyen herhangi bir Linux dağıtımı)
+- Ubuntu 22.04+ (veya Docker Engine destekleyen Linux)
 - Docker Engine & Docker Compose v2 (`docker compose version`)
 - `openssl` (gizli anahtar üretimi için)
-- Harici SSD veya ayrı depolama diski (`/mnt/fmkal-storage` önerilir)
+- Opsiyonel harici depolama diski (`/mnt/fmkal-storage`)
 
-### Adım 1: Ortam Değişkenlerini (`.env`) Hazırlayın
-
-Şablon dosyayı kopyalayın:
+### Adım 1: `.env` Dosyasını Hazırlayın
 
 ```bash
 cp .env.example .env
-```
-
-Gerekli tüm gizli anahtarları (`JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `SESSION_SECRET`, `APP_ENCRYPTION_KEY`, `ONLYOFFICE_JWT_SECRET`) ve güçlü veritabanı/Redis parolalarını `openssl` ile üretin:
-
-```bash
-# Her bir gizli anahtar için ayrı çalıştırın:
+# Gizli anahtarlar (64 byte) ve veritabanı/Redis parolaları (32 byte):
 openssl rand -hex 64
-
-# PostgreSQL ve Redis parolaları için (32 byte):
 openssl rand -hex 32
 ```
 
-`.env` dosyasını açıp tüm `CHANGE_ME_*` değerlerini ve `FMKAL_EXTERNAL_STORAGE_PATH=/mnt/fmkal-storage` yolunu güncelleyin.
+`.env` içindeki `CHANGE_ME_*` değerlerini güncelleyin (`.env` dosyasını asla Git'e eklemeyin).
 
-> **Güvenlik Notu:** `.env` dosyasını kesinlikle Git deposuna eklemeyin.
-
-### Adım 2: Harici SSD ve `.fmkal-mount` (Mount Guard) İşaretçisini Hazırlayın
-
-Harici diskinizi `/mnt/fmkal-storage` yoluna bağlayın (kalıcı `fstab` kurulumu için [Cloudflare & Harici SSD Rehberi](./infra/scripts/cloudflared-setup.md) dosyasına bakın), ardından non-root konteyner kullanıcısına (`1001:1001`) yetki verip Mount Guard işaretçisini oluşturun:
+### Adım 2: Harici SSD ve `.fmkal-mount` (Mount Guard) İşaretçisi (Opsiyonel)
 
 ```bash
 sudo mkdir -p /mnt/fmkal-storage
@@ -63,124 +174,47 @@ sudo chown -R 1001:1001 /mnt/fmkal-storage
 sudo -u '#1001' touch /mnt/fmkal-storage/.fmkal-mount
 ```
 
-> **Mount Guard:** `/mnt/fmkal-storage/.fmkal-mount` dosyası bulunamazsa FMKAL API harici diske yazma işlemlerini güvenlik gereği reddeder ve ana sistem diskinin dolmasını engeller.
-
-### Adım 3: Tüm Servisleri Tek Seferde Başlatın
-
-Tek komutla **PostgreSQL + Redis + ClamAV (Antivirüs) + OnlyOffice (Ofis) + API + Web + Nginx** otomatik olarak kurulur ve başlatılır:
+### Adım 3: Tüm Servisleri Başlatın
 
 ```bash
 docker compose up -d --build
 ```
 
-> **Alternatif (Tek Komutluk Otomatik Kurulum Betiği):** Ubuntu sunucuda `.env` anahtarlarını otomatik üretip tüm servisleri tek seferde kurmak için:
-> ```bash
-> chmod +x infra/scripts/install.sh && ./infra/scripts/install.sh
-> ```
-> *Not: İlk açılışta ClamAV virüs veritabanını indirmesi ve OnlyOffice'in hazırlanması 1–2 dakika sürebilir; hazır olduğunda Sistem İzleme panelinde ikisi de otomatik **Online** olur.*
+> **Alternatif (Tek Komutluk Otomatik Kurulum Betiği):** `chmod +x infra/scripts/install.sh && ./infra/scripts/install.sh`
 
-Servislerin sağlık durumunu doğrulayın:
+İlk kurulumda üretilen tek kullanımlık `SETUP_TOKEN` değerini okuyup tarayıcıdan (`https://cloud.fmkal.com` veya `http://localhost:8080`) İlk Kurulum Sihirbazını tamamlayın:
 
 ```bash
-docker compose ps
-curl -fsS http://localhost:8080/nginx-health
+docker logs fmkal-api | grep -i SETUP_TOKEN
 ```
+
+### Cloudflare Tunnel & Otomatik PostgreSQL Yedekleme
+
+- **Cloudflare Tunnel Rehberi:** [`infra/scripts/cloudflared-setup.md`](./infra/scripts/cloudflared-setup.md)
+- **Coturn TURN Yapılandırması:** [`infra/coturn/turnserver.conf`](./infra/coturn/turnserver.conf)
+- **Günlük PostgreSQL Yedekleme Betiği:** [`infra/scripts/backup-postgres.sh`](./infra/scripts/backup-postgres.sh)
 
 ---
 
-## 3. İlk Kurulum Sihirbazı (Setup Token)
+## 6. Yerel Geliştirme
 
-FMKAL Cloud, veritabanında henüz hiç kullanıcı yokken ilk açılışta tek kullanımlık bir **`SETUP_TOKEN`** üretir ve konsol çıktısına yazar.
-
-1. API konteyner loglarından tek kullanımlık token'ı okuyun:
-
-   ```bash
-   docker logs fmkal-api | grep -i SETUP_TOKEN
-   ```
-
-   *(Tüm başlangıç logunu görmek için `docker logs fmkal-api` çalıştırabilirsiniz.)*
-
-2. Tarayıcıdan kurulum adresine gidin:
-   - Alan adı ile: `https://cloud.fmkal.com`
-   - Yerel ağda test için: `http://localhost:8080`
-
-3. İlk Kurulum Sihirbazında sırasıyla şu adımları tamamlayın:
-   - Logdan aldığınız tek kullanımlık **Setup Token** değerini girin.
-   - Kalıcı **Süper Admin** hesabını (kullanıcı adı, e-posta, güçlü parola) oluşturun.
-   - Diğer yöneticilerin kritik aksiyonları için kullanılacak **Değişiklik Onay Şifresi**'ni belirleyin.
-   - **Harici SSD** depolama yolunu (`/mnt/fmkal/main`) ve Mount Guard durumunu doğrulayın.
-
-4. Kurulum tamamlandığında `/setup` rotası **kalıcı olarak kilitlenir** ve tüm kullanıcılar standart tek giriş ekranından oturum açar.
-
----
-
-## 4. Cloudflare Tunnel & Otomatik PostgreSQL Yedekleme
-
-### Cloudflare Tunnel (`cloud.fmkal.com`)
-
-Ev sunucunuzda router üzerinden port yönlendirme (port forwarding) açmadan `proxy` servisini (`http://localhost:8080`) güvenle `https://cloud.fmkal.com` adresine bağlamak için adım adım kurulum rehberini izleyin:
-
-- Rehber: [`infra/scripts/cloudflared-setup.md`](./infra/scripts/cloudflared-setup.md)
-
-### Otomatik PostgreSQL Yedekleme
-
-Mount Guard korumalı günlük sıkıştırılmış (`pg_dump | gzip -9`) yedekleme betiği, harici SSD bağlıysa yedekleri `/mnt/fmkal-storage/.backups/` dizinine yazar ve 14 günden eski arşivleri otomatik temizler:
-
-- Betik: [`infra/scripts/backup-postgres.sh`](./infra/scripts/backup-postgres.sh)
-
-Çalıştırma izni verip test edin:
+Gereksinimler: **Node.js >= 20**, **Go >= 1.22** (ajan için), PostgreSQL 16 + Redis 7 (`docker compose up -d postgres redis`).
 
 ```bash
-chmod +x infra/scripts/backup-postgres.sh
-./infra/scripts/backup-postgres.sh
-```
-
-Her gece `03:30`'da otomatik çalışması için `crontab -e` içine ekleyin:
-
-```cron
-30 3 * * * /opt/fmkal-cloud/infra/scripts/backup-postgres.sh >> /var/log/fmkal-backup.log 2>&1
-```
-
----
-
-## 5. Yerel Geliştirme
-
-Gereksinim: **Node.js >= 20** ve yerel olarak çalışan PostgreSQL 16 + Redis 7 (yalnızca altyapı için `docker compose up -d postgres redis` kullanılabilir).
-
-### Bağımlılıkları Yükleme ve Prisma Hazırlığı
-
-```bash
+# Bağımlılıklar & Prisma
 npm install
 npm run build:shared
 npm run prisma:generate
 npm run prisma:migrate
-```
 
-### API ve Web Geliştirme Sunucuları
-
-Ayrı terminallerde çalıştırın:
-
-```bash
-# NestJS API (apps/api)
+# API & Web geliştirme sunucuları (ayrı terminallerde)
 npm run dev:api
-
-# React / Vite Web (apps/web)
 npm run dev:web
-```
 
-Tip kontrolü ve üretim derlemesi doğrulaması:
-
-```bash
+# Tip kontrolü & üretim derlemesi
 npm run typecheck
 npm run build
+
+# Go Storage Agent testleri
+cd apps/agent && go test -v ./...
 ```
-
-### Mobil Uygulama (`apps/mobile` — Expo)
-
-```bash
-cd apps/mobile
-npm install
-npx expo start
-```
-
-Açılan QR kodu telefonunuzdaki **Expo Go** uygulamasıyla tarayarak veya `a` (Android Emülatör) / `i` (iOS Simülatör) kısayollarıyla mobil istemciyi başlatabilirsiniz.

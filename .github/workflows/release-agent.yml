@@ -1,0 +1,121 @@
+name: Release Go Storage Agent
+
+on:
+  push:
+    tags:
+      - 'v2.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional version label for artifact metadata (e.g. 2.0.1.0)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test Go Storage Agent
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/agent
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.22
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: false
+
+      - name: Run unit tests with race detector
+        run: go test -race -v ./...
+
+  build-and-release:
+    name: Cross-Compile & Release Multi-Platform Binaries
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go 1.22
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.22'
+          cache: false
+
+      - name: Cross-compile pure-Go (CGO_ENABLED=0) binaries
+        working-directory: apps/agent
+        run: |
+          mkdir -p dist
+
+          echo "Building windows/amd64..."
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/fmkal-agent-windows-amd64.exe ./cmd/fmkal-agent
+
+          echo "Building linux/amd64..."
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/fmkal-agent-linux-amd64 ./cmd/fmkal-agent
+
+          echo "Building linux/arm64 (Raspberry Pi 64-bit)..."
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/fmkal-agent-linux-arm64 ./cmd/fmkal-agent
+
+          echo "Building darwin/amd64 (macOS Intel)..."
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/fmkal-agent-darwin-amd64 ./cmd/fmkal-agent
+
+          echo "Building darwin/arm64 (macOS Apple Silicon)..."
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o dist/fmkal-agent-darwin-arm64 ./cmd/fmkal-agent
+
+          ls -lh dist/
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: apps/agent/dist
+        run: |
+          sha256sum \
+            fmkal-agent-windows-amd64.exe \
+            fmkal-agent-linux-amd64 \
+            fmkal-agent-linux-arm64 \
+            fmkal-agent-darwin-amd64 \
+            fmkal-agent-darwin-arm64 \
+            > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Stage packaging installers and service units
+        working-directory: apps/agent
+        run: |
+          cp packaging/linux/install-linux.sh dist/install-linux.sh
+          cp packaging/linux/fmkal-agent.service dist/fmkal-agent.service
+          cp packaging/windows/install-windows.ps1 dist/install-windows.ps1
+          cp packaging/macos/install-macos.sh dist/install-macos.sh
+          cp packaging/macos/com.fmkal.agent.plist dist/com.fmkal.agent.plist
+          cp packaging/docker/docker-compose.agent.yml dist/docker-compose.agent.yml
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fmkal-agent-dist-${{ github.ref_name }}
+          path: apps/agent/dist/
+          if-no-files-found: error
+
+      - name: Create or update GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v2.')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            apps/agent/dist/fmkal-agent-windows-amd64.exe
+            apps/agent/dist/fmkal-agent-linux-amd64
+            apps/agent/dist/fmkal-agent-linux-arm64
+            apps/agent/dist/fmkal-agent-darwin-amd64
+            apps/agent/dist/fmkal-agent-darwin-arm64
+            apps/agent/dist/SHA256SUMS.txt
+            apps/agent/dist/install-linux.sh
+            apps/agent/dist/fmkal-agent.service
+            apps/agent/dist/install-windows.ps1
+            apps/agent/dist/install-macos.sh
+            apps/agent/dist/com.fmkal.agent.plist
+            apps/agent/dist/docker-compose.agent.yml

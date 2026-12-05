@@ -1,0 +1,21 @@
+[Unit]
+Description=FMKAL Cloud v2 Storage Agent
+Documentation=https://github.com/ladoxx/Fmkal-cloud
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/fmkal-agent start
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+LockPersonality=true
+RestrictRealtime=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=fmkal-agent
+
+[Install]
+WantedBy=default.target

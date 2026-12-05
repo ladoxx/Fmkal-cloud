@@ -12,14 +12,17 @@ RUN go test ./... && \
 
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates tzdata && \
-    adduser -D -u 10001 fmkal
+    addgroup -g 1001 fmkal && \
+    adduser -D -u 1001 -G fmkal fmkal && \
+    mkdir -p /home/fmkal/.fmkal-agent /config /data && \
+    chown -R 1001:1001 /home/fmkal /config /data
 
-USER fmkal
+USER 1001:1001
 WORKDIR /home/fmkal
 
 COPY --from=builder /out/fmkal-agent /usr/local/bin/fmkal-agent
 
-ENV FMKAL_AGENT_CONFIG=/home/fmkal/.fmkal-agent/config.json
+ENV FMKAL_AGENT_CONFIG=/config/config.json
 
 ENTRYPOINT ["/usr/local/bin/fmkal-agent"]
 CMD ["start"]
