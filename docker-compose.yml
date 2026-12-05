@@ -5,7 +5,7 @@
 # kolayca ayırt edilir). İç ağ alias'ları sayesinde mevcut bağlantılar korunur.
 # ==============================================================================
 
-name: fmkalcloud
+name: fmkalcloud-v2
 
 services:
   # ----------------------------------------------------------------------------
@@ -13,7 +13,7 @@ services:
   # ----------------------------------------------------------------------------
   fmkalcloud-postgres:
     image: postgres:16-alpine
-    container_name: fmkalcloud-postgres
+    container_name: fmkalcloud-v2-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-fmkal}
@@ -40,7 +40,7 @@ services:
   # ----------------------------------------------------------------------------
   fmkalcloud-redis:
     image: redis:7-alpine
-    container_name: fmkalcloud-redis
+    container_name: fmkalcloud-v2-redis
     restart: unless-stopped
     command:
       - redis-server
@@ -81,7 +81,7 @@ services:
     build:
       context: .
       dockerfile: infra/docker/api.Dockerfile
-    container_name: fmkalcloud-api
+    container_name: fmkalcloud-v2-api
     restart: unless-stopped
     user: "1001:1001"
     security_opt:
@@ -142,7 +142,7 @@ services:
     build:
       context: .
       dockerfile: infra/docker/web.Dockerfile
-    container_name: fmkalcloud-web
+    container_name: fmkalcloud-v2-web
     restart: unless-stopped
     user: "1001:1001"
     read_only: true
@@ -166,7 +166,7 @@ services:
     build:
       context: .
       dockerfile: infra/docker/proxy.Dockerfile
-    container_name: fmkalcloud-proxy
+    container_name: fmkalcloud-v2-proxy
     restart: unless-stopped
     user: "101:101"
     read_only: true
@@ -183,7 +183,7 @@ services:
     expose:
       - "80"
     ports:
-      - "${FMKAL_HTTP_PORT:-9760}:80"
+      - "${FMKAL_HTTP_PORT:-9761}:80"
     tmpfs:
       - /tmp:rw,noexec,nosuid,nodev,size=128m,uid=101,gid=101
       - /var/cache/nginx:rw,noexec,nosuid,nodev,size=128m,uid=101,gid=101
@@ -203,7 +203,7 @@ services:
   # ----------------------------------------------------------------------------
   fmkalcloud-clamav:
     image: clamav/clamav:stable
-    container_name: fmkalcloud-clamav
+    container_name: fmkalcloud-v2-clamav
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
@@ -225,7 +225,7 @@ services:
   # ----------------------------------------------------------------------------
   fmkalcloud-onlyoffice:
     image: onlyoffice/documentserver:8.2
-    container_name: fmkalcloud-onlyoffice
+    container_name: fmkalcloud-v2-onlyoffice
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true
