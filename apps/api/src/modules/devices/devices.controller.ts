@@ -26,6 +26,9 @@ import type {
   CreatePairingCodeResponse,
   DeviceBrowseResponse,
   DeviceFileEntryDto,
+  E2EDownloadResponse,
+  E2EUploadChunkResponse,
+  E2EUploadInitResponse,
   P2PAnswerResponse,
   P2PDeviceStatusDto,
   P2PIceConfigResponse,
@@ -46,6 +49,9 @@ import {
   CompleteDevicePairingDto,
   DeviceMkdirDto,
   DeviceMoveDto,
+  E2EDownloadDto,
+  E2EUploadChunkDto,
+  E2EUploadInitDto,
   P2PIceCandidateDto,
   P2POfferDto,
   UpdateDeviceDto,
@@ -565,6 +571,72 @@ export class DevicesController {
       rootId,
       path,
       file,
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post(':id/roots/:rootId/e2e-download')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async e2eDownloadFromRoot(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Param('rootId', new ParseUUIDPipe()) rootId: string,
+    @Body() dto: E2EDownloadDto,
+  ): Promise<ApiResponse<E2EDownloadResponse>> {
+    const data = await this.devicesService.e2eDownloadFromRoot(
+      user,
+      deviceId,
+      rootId,
+      dto,
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post(':id/roots/:rootId/e2e-upload-init')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async e2eUploadInit(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Param('rootId', new ParseUUIDPipe()) rootId: string,
+    @Body() dto: E2EUploadInitDto,
+  ): Promise<ApiResponse<E2EUploadInitResponse>> {
+    const data = await this.devicesService.e2eUploadInit(
+      user,
+      deviceId,
+      rootId,
+      dto,
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post(':id/roots/:rootId/e2e-upload-chunk')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async e2eUploadChunk(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Param('rootId', new ParseUUIDPipe()) rootId: string,
+    @Body() dto: E2EUploadChunkDto,
+  ): Promise<ApiResponse<E2EUploadChunkResponse>> {
+    const data = await this.devicesService.e2eUploadChunk(
+      user,
+      deviceId,
+      rootId,
+      dto,
     );
     return {
       success: true,

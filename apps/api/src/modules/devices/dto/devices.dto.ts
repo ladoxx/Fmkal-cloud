@@ -3,11 +3,14 @@ import {
   IsArray,
   IsBoolean,
   IsEnum,
+  IsInt,
   IsNotEmpty,
   IsOptional,
   IsString,
   Matches,
+  Max,
   MaxLength,
+  Min,
   MinLength,
   ValidateIf,
 } from 'class-validator';
@@ -17,6 +20,9 @@ import {
   type CompleteDevicePairingRequest,
   type DeviceMkdirRequest,
   type DeviceMoveRequest,
+  type E2EDownloadRequest,
+  type E2EUploadChunkRequest,
+  type E2EUploadInitRequest,
   type P2PIceCandidateRequest,
   type P2POfferRequest,
   type UpdateDeviceRequest,
@@ -165,4 +171,63 @@ export class P2PIceCandidateDto implements P2PIceCandidateRequest {
   @IsNotEmpty()
   @MaxLength(2048)
   candidate!: string;
+}
+
+export class E2EDownloadDto implements E2EDownloadRequest {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1024)
+  path!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(32)
+  @MaxLength(512)
+  clientEphemeralPubKey!: string;
+}
+
+export class E2EUploadInitDto implements E2EUploadInitRequest {
+  @IsString()
+  @MaxLength(1024)
+  path!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(255)
+  fileName!: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(1024 * 1024 * 1024)
+  totalBytes!: number;
+
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(32)
+  @MaxLength(512)
+  clientEphemeralPubKey!: string;
+}
+
+export class E2EUploadChunkDto implements E2EUploadChunkRequest {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  uploadId!: string;
+
+  @IsInt()
+  @Min(0)
+  @Max(1_000_000)
+  seq!: number;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(128)
+  nonceB64!: string;
+
+  @IsString()
+  @MaxLength(2 * 1024 * 1024)
+  ciphertextB64!: string;
+
+  @IsBoolean()
+  done!: boolean;
 }

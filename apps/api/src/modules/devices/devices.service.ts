@@ -8,6 +8,7 @@ import {
   NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
+  type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -24,6 +25,9 @@ import {
   type DeviceAllowedRootDto,
   type DeviceBrowseResponse,
   type DeviceFileEntryDto,
+  type E2EDownloadResponse,
+  type E2EUploadChunkResponse,
+  type E2EUploadInitResponse,
   type IceServerConfigDto,
   type P2PAnswerResponse,
   type P2PDeviceStatusDto,
@@ -47,6 +51,9 @@ import type {
   CompleteDevicePairingDto,
   DeviceMkdirDto,
   DeviceMoveDto,
+  E2EDownloadDto,
+  E2EUploadChunkDto,
+  E2EUploadInitDto,
   P2PIceCandidateDto,
   P2POfferDto,
   UpdateDeviceDto,
@@ -70,6 +77,18 @@ const AUTO_PLACEMENT_FREE_MARGIN_BYTES = 100n * 1024n * 1024n; // 100 MiB
 const DEFAULT_STUN_URLS =
   'stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302';
 const TURN_CREDENTIAL_TTL_SEC = 3600;
+const E2E_UPLOAD_TTL_MS = 10 * 60 * 1000; // 10 minutes
+const MAX_ACTIVE_E2E_UPLOADS = 500;
+
+interface E2EUploadMeta {
+  ownerId: string;
+  deviceId: string;
+  rootId: string;
+  targetRelativePath: string;
+  fileName: string;
+  totalBytes: number;
+  createdAt: number;
+}
 
 interface SelectedUploadTarget {
   deviceId: string;
@@ -92,10 +111,12 @@ type PendingOperationWithMeta = Prisma.PendingDeviceOperationGetPayload<{
 }>;
 
 @Injectable()
-export class DevicesService implements OnModuleInit {
+export class DevicesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(DevicesService.name);
   private readonly drainingDevices = new Set<string>();
   private readonly redrainRequested = new Set<string>();
+  private readonly e2eUploadMeta = new Map<string, E2EUploadMeta>();
+  private e2eReapTimer: NodeJS.Timeout | null = null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -120,6 +141,19 @@ export class DevicesService implements OnModuleInit {
     this.agentGateway.registerOnAuthenticated((deviceId) => {
       void this.drainPendingOperations(deviceId);
     });
+
+    this.e2eReapTimer = setInterval(() => {
+      this.reapExpiredE2EUploads();
+    }, 60_000);
+    this.e2eReapTimer.unref();
+  }
+
+  onModuleDestroy(): void {
+    if (this.e2eReapTimer) {
+      clearInterval(this.e2eReapTimer);
+      this.e2eReapTimer = null;
+    }
+    this.e2eUploadMeta.clear();
   }
 
   async listDevices(
@@ -505,6 +539,7 @@ export class DevicesService implements OnModuleInit {
     });
 
     this.agentGateway.disconnectDevice(device.id, 'REVOKED');
+    this.clearE2EUploadsForDevice(device.id);
 
     await this.prisma.auditLog.create({
       data: {
@@ -529,6 +564,7 @@ export class DevicesService implements OnModuleInit {
     const device = await this.findOwnedDeviceOrThrow(currentUser.sub, deviceId);
 
     this.agentGateway.disconnectDevice(device.id, 'REVOKED');
+    this.clearE2EUploadsForDevice(device.id);
 
     await this.prisma.storageDevice.delete({
       where: { id: device.id },
@@ -1514,6 +1550,221 @@ export class DevicesService implements OnModuleInit {
     });
 
     return this.toFileEntryDto(upserted);
+  }
+
+  async e2eDownloadFromRoot(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    rootId: string,
+    dto: E2EDownloadDto,
+  ): Promise<E2EDownloadResponse> {
+    const { device, root } = await this.findOwnedDeviceAndActiveRoot(
+      currentUser.sub,
+      deviceId,
+      rootId,
+      { requireNotRevoked: true },
+    );
+
+    if (!this.agentGateway.isDeviceConnected(device.id)) {
+      throw new ServiceUnavailableException({
+        code: 'DEVICE_OFFLINE',
+        messageKey: 'devices.errors.deviceOffline',
+      });
+    }
+
+    const normalizedPath = this.normalizeRelativePath(dto.path, {
+      allowEmpty: false,
+    });
+
+    const result = await this.agentGateway.requestE2ERead(
+      device.id,
+      root.id,
+      normalizedPath,
+      dto.clientEphemeralPubKey.trim(),
+    );
+
+    const segments = normalizedPath.split('/');
+    const fileName = segments[segments.length - 1] ?? 'download';
+
+    return {
+      sessionId: result.sessionId,
+      fileName,
+      agentEphemeralPubKey: result.agentEphemeralPubKey,
+      totalBytes: result.totalBytes,
+      sha256: result.sha256,
+      chunks: result.chunks,
+    };
+  }
+
+  async e2eUploadInit(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    rootId: string,
+    dto: E2EUploadInitDto,
+  ): Promise<E2EUploadInitResponse> {
+    this.assertNotDemo(currentUser);
+    const { device, root } = await this.findOwnedDeviceAndActiveRoot(
+      currentUser.sub,
+      deviceId,
+      rootId,
+      { requireNotRevoked: true, requireWritable: true },
+    );
+
+    if (!this.agentGateway.isDeviceConnected(device.id)) {
+      throw new ServiceUnavailableException({
+        code: 'DEVICE_OFFLINE',
+        messageKey: 'devices.errors.deviceOffline',
+      });
+    }
+
+    this.reapExpiredE2EUploads();
+    if (this.e2eUploadMeta.size >= MAX_ACTIVE_E2E_UPLOADS) {
+      throw new ServiceUnavailableException({
+        code: 'TOO_MANY_E2E_UPLOADS',
+        messageKey: 'devices.errors.tooManyUploads',
+      });
+    }
+
+    const folderPath = this.normalizeRelativePath(dto.path, {
+      allowEmpty: true,
+    });
+    const safeFileName = this.sanitizeUploadFileName(dto.fileName);
+    const targetRelativePath = this.normalizeRelativePath(
+      folderPath ? `${folderPath}/${safeFileName}` : safeFileName,
+      { allowEmpty: false },
+    );
+
+    const started = await this.agentGateway.requestE2EWriteStart(
+      device.id,
+      root.id,
+      targetRelativePath,
+      dto.totalBytes,
+      dto.clientEphemeralPubKey.trim(),
+    );
+
+    this.e2eUploadMeta.set(started.uploadId, {
+      ownerId: currentUser.sub,
+      deviceId: device.id,
+      rootId: root.id,
+      targetRelativePath,
+      fileName: safeFileName,
+      totalBytes: dto.totalBytes,
+      createdAt: Date.now(),
+    });
+
+    return {
+      uploadId: started.uploadId,
+      agentEphemeralPubKey: started.agentEphemeralPubKey,
+      targetRelativePath,
+    };
+  }
+
+  async e2eUploadChunk(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    rootId: string,
+    dto: E2EUploadChunkDto,
+  ): Promise<E2EUploadChunkResponse> {
+    this.assertNotDemo(currentUser);
+    this.reapExpiredE2EUploads();
+
+    const meta = this.e2eUploadMeta.get(dto.uploadId);
+    if (
+      !meta ||
+      meta.ownerId !== currentUser.sub ||
+      meta.deviceId !== deviceId ||
+      meta.rootId !== rootId
+    ) {
+      throw new NotFoundException({
+        code: 'E2E_UPLOAD_NOT_FOUND',
+        messageKey: 'devices.errors.e2eUploadNotFound',
+      });
+    }
+
+    await this.findOwnedDeviceAndActiveRoot(
+      currentUser.sub,
+      deviceId,
+      rootId,
+      { requireNotRevoked: true, requireWritable: true },
+    );
+
+    const ack = await this.agentGateway.requestE2EWriteChunk(
+      deviceId,
+      dto.uploadId,
+      dto.seq,
+      dto.nonceB64,
+      dto.ciphertextB64,
+      dto.done,
+    );
+
+    if (dto.done) {
+      this.e2eUploadMeta.delete(dto.uploadId);
+
+      const sizeBytes =
+        ack.sizeBytes !== undefined
+          ? BigInt(ack.sizeBytes)
+          : BigInt(meta.totalBytes);
+      const mtimeMs =
+        ack.mtimeMs !== undefined
+          ? BigInt(ack.mtimeMs)
+          : BigInt(Date.now());
+      const sha256 = ack.sha256 ?? null;
+
+      const upserted = await this.prisma.deviceFileEntry.upsert({
+        where: {
+          rootId_relativePath: {
+            rootId,
+            relativePath: meta.targetRelativePath,
+          },
+        },
+        create: {
+          deviceId,
+          rootId,
+          relativePath: meta.targetRelativePath,
+          name: meta.fileName,
+          isDir: false,
+          sizeBytes,
+          mtimeMs,
+          sha256,
+        },
+        update: {
+          name: meta.fileName,
+          isDir: false,
+          sizeBytes,
+          mtimeMs,
+          sha256,
+        },
+      });
+
+      return {
+        ok: true,
+        done: true,
+        entry: this.toFileEntryDto(upserted),
+      };
+    }
+
+    meta.createdAt = Date.now();
+    return {
+      ok: true,
+      done: false,
+    };
+  }
+
+  private reapExpiredE2EUploads(): void {
+    const now = Date.now();
+    for (const [uploadId, meta] of this.e2eUploadMeta.entries()) {
+      if (now - meta.createdAt > E2E_UPLOAD_TTL_MS) {
+        this.e2eUploadMeta.delete(uploadId);
+      }
+    }
+  }
+
+  private clearE2EUploadsForDevice(deviceId: string): void {
+    for (const [uploadId, meta] of this.e2eUploadMeta.entries()) {
+      if (meta.deviceId === deviceId) {
+        this.e2eUploadMeta.delete(uploadId);
+      }
+    }
   }
 
   async listUnifiedFiles(

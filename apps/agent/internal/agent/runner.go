@@ -31,7 +31,7 @@ import (
 
 const (
 	// Version is the FMKAL Storage Agent semantic version.
-	Version = "2.0.0.6"
+	Version = "2.0.0.7"
 
 	heartbeatInterval     = 30 * time.Second
 	rescanInterval        = 5 * time.Minute
@@ -41,6 +41,7 @@ const (
 	maxIndexEntries       = 10_000
 	defaultReadChunkSize  = 512 * 1024  // 512 KiB
 	maxReadChunkSize      = 1024 * 1024 // 1 MiB
+	maxE2EReadFileBytes   = 50 << 20    // 50 MiB
 	maxConcurrentWrites   = 8
 	maxWriteFileBytes     = 512 << 20 // 512 MiB
 	defaultSTUNServer     = "stun.l.google.com:19302"
@@ -78,6 +79,8 @@ type incomingMessage struct {
 	TotalBytes            int64             `json:"totalBytes,omitempty"`
 	Seq                   int               `json:"seq,omitempty"`
 	DataB64               string            `json:"dataB64,omitempty"`
+	NonceB64              string            `json:"nonceB64,omitempty"`
+	CiphertextB64         string            `json:"ciphertextB64,omitempty"`
 	Done                  bool              `json:"done,omitempty"`
 	SessionID             string            `json:"sessionId,omitempty"`
 	SDP                   string            `json:"sdp,omitempty"`
@@ -168,6 +171,18 @@ type fsReadChunkMsg struct {
 	SHA256     string `json:"sha256,omitempty"`
 }
 
+type fsReadE2EChunkMsg struct {
+	Type                 string `json:"type"`
+	ReqID                string `json:"reqId"`
+	Seq                  int    `json:"seq"`
+	AgentEphemeralPubKey string `json:"agentEphemeralPubKey,omitempty"`
+	NonceB64             string `json:"nonceB64"`
+	CiphertextB64        string `json:"ciphertextB64"`
+	Done                 bool   `json:"done"`
+	TotalBytes           *int64 `json:"totalBytes,omitempty"`
+	SHA256               string `json:"sha256,omitempty"`
+}
+
 type fsReadErrorMsg struct {
 	Type  string `json:"type"`
 	ReqID string `json:"reqId"`
@@ -184,18 +199,38 @@ type fsWriteResMsg struct {
 	Error     string `json:"error,omitempty"`
 }
 
+type fsWriteE2EReadyMsg struct {
+	Type                 string `json:"type"`
+	ReqID                string `json:"reqId"`
+	OK                   bool   `json:"ok"`
+	AgentEphemeralPubKey string `json:"agentEphemeralPubKey,omitempty"`
+	Error                string `json:"error,omitempty"`
+}
+
+type fsWriteE2EAckMsg struct {
+	Type      string `json:"type"`
+	ReqID     string `json:"reqId"`
+	OK        bool   `json:"ok"`
+	Done      bool   `json:"done"`
+	SizeBytes *int64 `json:"sizeBytes,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+	MtimeMs   int64  `json:"mtimeMs,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
 type activeWrite struct {
-	reqID      string
-	rootID     string
-	relPath    string
-	tmpPath    string
-	finalPath  string
-	file       *os.File
-	hasher     hash.Hash
+	reqID        string
+	rootID       string
+	relPath      string
+	tmpPath      string
+	finalPath    string
+	file         *os.File
+	hasher       hash.Hash
 	expectedSz   int64
 	written      int64
 	nextSeq      int
 	lastActivity time.Time
+	e2eKey       []byte
 }
 
 type authorizedRootPair struct {
@@ -432,10 +467,20 @@ func (r *Runner) runSession(ctx context.Context, wsURL string) (bool, error) {
 				defer wg.Done()
 				r.handleFSReadStart(sessionCtx, ws, m)
 			}(msg)
+		case "fs.read.e2e.start":
+			wg.Add(1)
+			go func(m incomingMessage) {
+				defer wg.Done()
+				r.handleFSReadE2EStart(sessionCtx, ws, m)
+			}(msg)
 		case "fs.write.start":
 			r.handleFSWriteStart(ws, msg)
 		case "fs.write.chunk":
 			r.handleFSWriteChunk(ws, msg)
+		case "fs.write.e2e.start":
+			r.handleFSWriteE2EStart(ws, msg)
+		case "fs.write.e2e.chunk":
+			r.handleFSWriteE2EChunk(ws, msg)
 		case "p2p.offer":
 			wg.Add(1)
 			go func(m incomingMessage) {
@@ -945,6 +990,167 @@ func (r *Runner) handleFSReadStart(ctx context.Context, ws *wsclient.Conn, msg i
 	}
 }
 
+func (r *Runner) handleFSReadE2EStart(ctx context.Context, ws *wsclient.Conn, msg incomingMessage) {
+	if msg.ReqID == "" {
+		return
+	}
+
+	sendErr := func(errMsg string) {
+		_ = ws.WriteJSON(fsReadErrorMsg{
+			Type:  "fs.read.error",
+			ReqID: msg.ReqID,
+			Error: errMsg,
+		})
+	}
+
+	if strings.TrimSpace(msg.ClientEphemeralPubKey) == "" {
+		sendErr("missing clientEphemeralPubKey")
+		return
+	}
+
+	jail, _, err := r.authorizeRoot(msg.RootID, false)
+	if err != nil {
+		sendErr(err.Error())
+		return
+	}
+
+	agentPriv, agentPubB64, err := p2p.NewEphemeralKeyPair()
+	if err != nil {
+		sendErr(fmt.Sprintf("generate ephemeral keypair: %v", err))
+		return
+	}
+
+	sessionKey, err := p2p.DeriveSessionKey(agentPriv, msg.ClientEphemeralPubKey, msg.ReqID)
+	if err != nil {
+		sendErr(fmt.Sprintf("derive e2e session key: %v", err))
+		return
+	}
+
+	f, info, err := jail.OpenRead(msg.RelativePath)
+	if err != nil {
+		sendErr(err.Error())
+		return
+	}
+	defer func() { _ = f.Close() }()
+
+	if info.Size() > maxE2EReadFileBytes {
+		sendErr(fmt.Sprintf("file size %d exceeds max e2e read limit %d", info.Size(), maxE2EReadFileBytes))
+		return
+	}
+
+	chunkSize := msg.ChunkSize
+	if chunkSize <= 0 {
+		chunkSize = defaultReadChunkSize
+	}
+	if chunkSize > maxReadChunkSize {
+		chunkSize = maxReadChunkSize
+	}
+
+	buf := make([]byte, chunkSize)
+	hasher := sha256.New()
+	var totalRead int64
+	seq := 0
+
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+
+		n, readErr := io.ReadFull(f, buf)
+		switch {
+		case readErr == nil:
+			if totalRead+int64(n) > maxE2EReadFileBytes {
+				sendErr(fmt.Sprintf("file size exceeds max e2e read limit %d", maxE2EReadFileBytes))
+				return
+			}
+			_, _ = hasher.Write(buf[:n])
+			totalRead += int64(n)
+			aad := []byte(fmt.Sprintf("%s:%d", msg.ReqID, seq))
+			nonceB64, ciphertextB64, encErr := p2p.EncryptChunk(sessionKey, buf[:n], aad)
+			if encErr != nil {
+				sendErr(fmt.Sprintf("encrypt chunk: %v", encErr))
+				return
+			}
+			pubKey := ""
+			if seq == 0 {
+				pubKey = agentPubB64
+			}
+			if err := ws.WriteJSON(fsReadE2EChunkMsg{
+				Type:                 "fs.read.e2e.chunk",
+				ReqID:                msg.ReqID,
+				Seq:                  seq,
+				AgentEphemeralPubKey: pubKey,
+				NonceB64:             nonceB64,
+				CiphertextB64:        ciphertextB64,
+				Done:                 false,
+			}); err != nil {
+				return
+			}
+			seq++
+
+		case errors.Is(readErr, io.ErrUnexpectedEOF):
+			if totalRead+int64(n) > maxE2EReadFileBytes {
+				sendErr(fmt.Sprintf("file size exceeds max e2e read limit %d", maxE2EReadFileBytes))
+				return
+			}
+			_, _ = hasher.Write(buf[:n])
+			totalRead += int64(n)
+			aad := []byte(fmt.Sprintf("%s:%d", msg.ReqID, seq))
+			nonceB64, ciphertextB64, encErr := p2p.EncryptChunk(sessionKey, buf[:n], aad)
+			if encErr != nil {
+				sendErr(fmt.Sprintf("encrypt chunk: %v", encErr))
+				return
+			}
+			pubKey := ""
+			if seq == 0 {
+				pubKey = agentPubB64
+			}
+			total := totalRead
+			_ = ws.WriteJSON(fsReadE2EChunkMsg{
+				Type:                 "fs.read.e2e.chunk",
+				ReqID:                msg.ReqID,
+				Seq:                  seq,
+				AgentEphemeralPubKey: pubKey,
+				NonceB64:             nonceB64,
+				CiphertextB64:        ciphertextB64,
+				Done:                 true,
+				TotalBytes:           &total,
+				SHA256:               hex.EncodeToString(hasher.Sum(nil)),
+			})
+			return
+
+		case errors.Is(readErr, io.EOF):
+			aad := []byte(fmt.Sprintf("%s:%d", msg.ReqID, seq))
+			nonceB64, ciphertextB64, encErr := p2p.EncryptChunk(sessionKey, []byte{}, aad)
+			if encErr != nil {
+				sendErr(fmt.Sprintf("encrypt chunk: %v", encErr))
+				return
+			}
+			pubKey := ""
+			if seq == 0 {
+				pubKey = agentPubB64
+			}
+			total := totalRead
+			_ = ws.WriteJSON(fsReadE2EChunkMsg{
+				Type:                 "fs.read.e2e.chunk",
+				ReqID:                msg.ReqID,
+				Seq:                  seq,
+				AgentEphemeralPubKey: pubKey,
+				NonceB64:             nonceB64,
+				CiphertextB64:        ciphertextB64,
+				Done:                 true,
+				TotalBytes:           &total,
+				SHA256:               hex.EncodeToString(hasher.Sum(nil)),
+			})
+			return
+
+		default:
+			sendErr(fmt.Sprintf("read file: %v", readErr))
+			return
+		}
+	}
+}
+
 func (r *Runner) handleFSWriteStart(ws *wsclient.Conn, msg incomingMessage) {
 	if msg.ReqID == "" {
 		return
@@ -1064,6 +1270,11 @@ func (r *Runner) handleFSWriteChunk(ws *wsclient.Conn, msg incomingMessage) {
 		sendErr(errMsg)
 	}
 
+	if len(w.e2eKey) > 0 {
+		abortLocked("write request requires e2e encrypted chunks")
+		return
+	}
+
 	if msg.Seq != w.nextSeq {
 		abortLocked(fmt.Sprintf("out-of-order chunk: expected seq %d, got %d", w.nextSeq, msg.Seq))
 		return
@@ -1097,6 +1308,13 @@ func (r *Runner) handleFSWriteChunk(ws *wsclient.Conn, msg incomingMessage) {
 	delete(r.activeWrites, msg.ReqID)
 	r.writesMu.Unlock()
 
+	if w.expectedSz >= 0 && w.written != w.expectedSz {
+		_ = w.file.Close()
+		_ = os.Remove(w.tmpPath)
+		sendErr(fmt.Sprintf("e2e upload size mismatch: expected %d bytes, got %d", w.expectedSz, w.written))
+		return
+	}
+
 	if err := w.file.Sync(); err != nil {
 		_ = w.file.Close()
 		_ = os.Remove(w.tmpPath)
@@ -1127,6 +1345,250 @@ func (r *Runner) handleFSWriteChunk(ws *wsclient.Conn, msg incomingMessage) {
 		Type:      "fs.write.res",
 		ReqID:     msg.ReqID,
 		OK:        true,
+		SizeBytes: &size,
+		SHA256:    hex.EncodeToString(w.hasher.Sum(nil)),
+		MtimeMs:   mtimeMs,
+	})
+}
+
+func (r *Runner) reapStaleWritesLocked(now time.Time) {
+	for id, aw := range r.activeWrites {
+		if now.Sub(aw.lastActivity) > 2*time.Minute {
+			if aw.file != nil {
+				_ = aw.file.Close()
+			}
+			if aw.tmpPath != "" {
+				_ = os.Remove(aw.tmpPath)
+			}
+			delete(r.activeWrites, id)
+		}
+	}
+}
+
+func (r *Runner) handleFSWriteE2EStart(ws *wsclient.Conn, msg incomingMessage) {
+	if msg.ReqID == "" {
+		return
+	}
+
+	sendErr := func(errMsg string) {
+		_ = ws.WriteJSON(fsWriteE2EReadyMsg{
+			Type:  "fs.write.e2e.ready",
+			ReqID: msg.ReqID,
+			OK:    false,
+			Error: errMsg,
+		})
+	}
+
+	if msg.TotalBytes < 0 || msg.TotalBytes > maxWriteFileBytes {
+		sendErr(fmt.Sprintf("file size %d exceeds max limit %d", msg.TotalBytes, maxWriteFileBytes))
+		return
+	}
+
+	if strings.TrimSpace(msg.ClientEphemeralPubKey) == "" {
+		sendErr("missing clientEphemeralPubKey")
+		return
+	}
+
+	jail, _, err := r.authorizeRoot(msg.RootID, true)
+	if err != nil {
+		sendErr(err.Error())
+		return
+	}
+
+	r.writesMu.Lock()
+	r.reapStaleWritesLocked(time.Now())
+	if _, exists := r.activeWrites[msg.ReqID]; exists {
+		r.writesMu.Unlock()
+		sendErr("duplicate write request id")
+		return
+	}
+	if len(r.activeWrites) >= maxConcurrentWrites {
+		r.writesMu.Unlock()
+		sendErr("too many concurrent uploads")
+		return
+	}
+	r.writesMu.Unlock()
+
+	agentPriv, agentPubB64, err := p2p.NewEphemeralKeyPair()
+	if err != nil {
+		sendErr(fmt.Sprintf("generate ephemeral keypair: %v", err))
+		return
+	}
+
+	sessionKey, err := p2p.DeriveSessionKey(agentPriv, msg.ClientEphemeralPubKey, msg.ReqID)
+	if err != nil {
+		sendErr(fmt.Sprintf("derive e2e session key: %v", err))
+		return
+	}
+
+	tmpPath, finalPath, f, err := jail.CreateTempWrite(msg.RelativePath, msg.ReqID)
+	if err != nil {
+		sendErr(err.Error())
+		return
+	}
+
+	now := time.Now()
+	r.writesMu.Lock()
+	r.reapStaleWritesLocked(now)
+	if _, exists := r.activeWrites[msg.ReqID]; exists {
+		r.writesMu.Unlock()
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		sendErr("duplicate write request id")
+		return
+	}
+	if len(r.activeWrites) >= maxConcurrentWrites {
+		r.writesMu.Unlock()
+		_ = f.Close()
+		_ = os.Remove(tmpPath)
+		sendErr("too many concurrent uploads")
+		return
+	}
+	r.activeWrites[msg.ReqID] = &activeWrite{
+		reqID:        msg.ReqID,
+		rootID:       msg.RootID,
+		relPath:      msg.RelativePath,
+		tmpPath:      tmpPath,
+		finalPath:    finalPath,
+		file:         f,
+		hasher:       sha256.New(),
+		expectedSz:   msg.TotalBytes,
+		written:      0,
+		nextSeq:      0,
+		lastActivity: now,
+		e2eKey:       sessionKey,
+	}
+	r.writesMu.Unlock()
+
+	_ = ws.WriteJSON(fsWriteE2EReadyMsg{
+		Type:                 "fs.write.e2e.ready",
+		ReqID:                msg.ReqID,
+		OK:                   true,
+		AgentEphemeralPubKey: agentPubB64,
+	})
+}
+
+func (r *Runner) handleFSWriteE2EChunk(ws *wsclient.Conn, msg incomingMessage) {
+	if msg.ReqID == "" {
+		return
+	}
+
+	sendErr := func(errMsg string) {
+		_ = ws.WriteJSON(fsWriteE2EAckMsg{
+			Type:  "fs.write.e2e.ack",
+			ReqID: msg.ReqID,
+			OK:    false,
+			Error: errMsg,
+		})
+	}
+
+	r.writesMu.Lock()
+	w, ok := r.activeWrites[msg.ReqID]
+	if !ok {
+		r.writesMu.Unlock()
+		sendErr("unknown write request")
+		return
+	}
+	if len(w.e2eKey) != 32 {
+		r.writesMu.Unlock()
+		sendErr("write request is not initialized for e2e")
+		return
+	}
+	w.lastActivity = time.Now()
+
+	abortLocked := func(errMsg string) {
+		delete(r.activeWrites, msg.ReqID)
+		r.writesMu.Unlock()
+		if w.file != nil {
+			_ = w.file.Close()
+		}
+		if w.tmpPath != "" {
+			_ = os.Remove(w.tmpPath)
+		}
+		sendErr(errMsg)
+	}
+
+	if msg.Seq != w.nextSeq {
+		abortLocked(fmt.Sprintf("out-of-order chunk: expected seq %d, got %d", w.nextSeq, msg.Seq))
+		return
+	}
+
+	aad := []byte(fmt.Sprintf("%s:%d", msg.ReqID, msg.Seq))
+	plaintext, err := p2p.DecryptChunk(w.e2eKey, msg.NonceB64, msg.CiphertextB64, aad)
+	if err != nil {
+		r.logger.Printf("e2e write chunk decrypt failed reqId=%s seq=%d: %v", msg.ReqID, msg.Seq, err)
+		abortLocked("e2e decryption failed")
+		return
+	}
+
+	if w.written+int64(len(plaintext)) > maxWriteFileBytes {
+		abortLocked(fmt.Sprintf("upload exceeds max file size %d", maxWriteFileBytes))
+		return
+	}
+
+	if len(plaintext) > 0 {
+		if _, err := w.file.Write(plaintext); err != nil {
+			abortLocked(fmt.Sprintf("write chunk: %v", err))
+			return
+		}
+		_, _ = w.hasher.Write(plaintext)
+		w.written += int64(len(plaintext))
+	}
+
+	w.nextSeq++
+
+	if !msg.Done {
+		r.writesMu.Unlock()
+		_ = ws.WriteJSON(fsWriteE2EAckMsg{
+			Type:  "fs.write.e2e.ack",
+			ReqID: msg.ReqID,
+			OK:    true,
+			Done:  false,
+		})
+		return
+	}
+
+	delete(r.activeWrites, msg.ReqID)
+	r.writesMu.Unlock()
+
+	if w.expectedSz >= 0 && w.written != w.expectedSz {
+		_ = w.file.Close()
+		_ = os.Remove(w.tmpPath)
+		sendErr(fmt.Sprintf("e2e upload size mismatch: expected %d bytes, got %d", w.expectedSz, w.written))
+		return
+	}
+
+	if err := w.file.Sync(); err != nil {
+		_ = w.file.Close()
+		_ = os.Remove(w.tmpPath)
+		sendErr(fmt.Sprintf("sync temp file: %v", err))
+		return
+	}
+	if err := w.file.Close(); err != nil {
+		_ = os.Remove(w.tmpPath)
+		sendErr(fmt.Sprintf("close temp file: %v", err))
+		return
+	}
+
+	if err := os.Rename(w.tmpPath, w.finalPath); err != nil {
+		_ = os.Remove(w.tmpPath)
+		sendErr(fmt.Sprintf("commit file: %v", err))
+		return
+	}
+
+	var mtimeMs int64
+	if st, err := os.Stat(w.finalPath); err == nil {
+		mtimeMs = st.ModTime().UnixMilli()
+	} else {
+		mtimeMs = time.Now().UnixMilli()
+	}
+
+	size := w.written
+	_ = ws.WriteJSON(fsWriteE2EAckMsg{
+		Type:      "fs.write.e2e.ack",
+		ReqID:     msg.ReqID,
+		OK:        true,
+		Done:      true,
 		SizeBytes: &size,
 		SHA256:    hex.EncodeToString(w.hasher.Sum(nil)),
 		MtimeMs:   mtimeMs,

@@ -1524,6 +1524,53 @@ export interface P2PDeviceStatusDto {
   e2eSupported: boolean;
 }
 
+export interface E2EEncryptedChunkDto {
+  seq: number;
+  nonceB64: string;
+  ciphertextB64: string;
+}
+
+export interface E2EDownloadRequest {
+  path: string;
+  clientEphemeralPubKey: string;
+}
+
+export interface E2EDownloadResponse {
+  sessionId: string;
+  fileName: string;
+  agentEphemeralPubKey: string;
+  totalBytes: number;
+  sha256: string;
+  chunks: E2EEncryptedChunkDto[];
+}
+
+export interface E2EUploadInitRequest {
+  path: string;
+  fileName: string;
+  totalBytes: number;
+  clientEphemeralPubKey: string;
+}
+
+export interface E2EUploadInitResponse {
+  uploadId: string;
+  agentEphemeralPubKey: string;
+  targetRelativePath: string;
+}
+
+export interface E2EUploadChunkRequest {
+  uploadId: string;
+  seq: number;
+  nonceB64: string;
+  ciphertextB64: string;
+  done: boolean;
+}
+
+export interface E2EUploadChunkResponse {
+  ok: boolean;
+  done: boolean;
+  entry?: DeviceFileEntryDto;
+}
+
 export const DEMO_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
 export const DEMO_RESET_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 

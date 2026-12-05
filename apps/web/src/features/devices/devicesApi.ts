@@ -24,8 +24,15 @@ import {
   ApiError,
   apiRequest,
   getAccessToken,
+  isApiError,
   refreshAccessToken,
 } from '../../lib/apiClient';
+import {
+  E2E_MAX_UPLOAD_BYTES,
+  e2eDownloadFile,
+  e2eUploadFile,
+  isBrowserE2ESupported,
+} from './e2eTransfer';
 
 const API_BASE_PREFIX = '/api/v1';
 
@@ -268,12 +275,46 @@ export function deleteDeviceOperation(
   );
 }
 
+function isWebCryptoUnsupportedError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'NotSupportedError';
+}
+
+function triggerBlobDownload(blob: Blob, fileName: string): void {
+  const blobUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = blobUrl;
+  anchor.download = fileName;
+  anchor.rel = 'noopener';
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  window.setTimeout(() => {
+    URL.revokeObjectURL(blobUrl);
+  }, 15_000);
+}
+
 export async function downloadFromDeviceRoot(
   deviceId: string,
   rootId: string,
   path: string,
   fileName: string,
 ): Promise<void> {
+  if (await isBrowserE2ESupported()) {
+    try {
+      const e2eResult = await e2eDownloadFile(deviceId, rootId, path);
+      triggerBlobDownload(e2eResult.blob, fileName || e2eResult.fileName);
+      return;
+    } catch (error) {
+      const shouldFallback =
+        (isApiError(error) && error.status === 413) ||
+        isWebCryptoUnsupportedError(error);
+      if (!shouldFallback) {
+        throw error;
+      }
+    }
+  }
+
   const url = `${API_BASE_PREFIX}${buildRootBasePath(deviceId, rootId)}/download?path=${encodeURIComponent(path)}`;
 
   const doFetch = async (token: string | null): Promise<Response> => {
@@ -319,18 +360,7 @@ export async function downloadFromDeviceRoot(
   }
 
   const blob = await response.blob();
-  const blobUrl = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = blobUrl;
-  anchor.download = fileName;
-  anchor.rel = 'noopener';
-  anchor.style.display = 'none';
-  document.body.appendChild(anchor);
-  anchor.click();
-  document.body.removeChild(anchor);
-  window.setTimeout(() => {
-    URL.revokeObjectURL(blobUrl);
-  }, 15_000);
+  triggerBlobDownload(blob, fileName);
 }
 
 export async function uploadToDeviceRoot(
@@ -339,6 +369,19 @@ export async function uploadToDeviceRoot(
   folderPath: string,
   file: File,
 ): Promise<DeviceFileEntryDto> {
+  if (file.size <= E2E_MAX_UPLOAD_BYTES && (await isBrowserE2ESupported())) {
+    try {
+      return await e2eUploadFile(deviceId, rootId, folderPath, file);
+    } catch (error) {
+      const shouldFallback =
+        (isApiError(error) && error.status === 413) ||
+        isWebCryptoUnsupportedError(error);
+      if (!shouldFallback) {
+        throw error;
+      }
+    }
+  }
+
   const normalized = folderPath.trim();
   const query = normalized ? `?path=${encodeURIComponent(normalized)}` : '';
   const url = `${API_BASE_PREFIX}${buildRootBasePath(deviceId, rootId)}/upload${query}`;

@@ -1,11 +1,13 @@
 import {
   BadGatewayException,
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   GatewayTimeoutException,
   Injectable,
   Logger,
   NotFoundException,
+  PayloadTooLargeException,
   ServiceUnavailableException,
   type OnApplicationBootstrap,
   type OnModuleDestroy,
@@ -24,6 +26,7 @@ import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import {
   DeviceStatus,
   type DeviceAllowedRootDto,
+  type E2EEncryptedChunkDto,
   type IceServerConfigDto,
   type P2PDeviceStatusDto,
 } from '@fmkal/shared';
@@ -36,6 +39,7 @@ const RPC_TIMEOUT_MS = 30_000;
 const P2P_OFFER_TIMEOUT_MS = 15_000;
 const STREAM_TIMEOUT_MS = 120_000;
 const STREAM_CHUNK_SIZE = 524_288;
+const MAX_E2E_READ_PAYLOAD_BYTES = 64 * 1024 * 1024;
 const MAX_SNAPSHOT_ENTRIES = 10_000;
 const ED25519_SPKI_DER_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
 
@@ -71,10 +75,33 @@ export interface AgentP2POfferResult {
   error?: string;
 }
 
+export interface AgentE2EReadResult {
+  sessionId: string;
+  agentEphemeralPubKey: string;
+  totalBytes: number;
+  sha256: string;
+  chunks: E2EEncryptedChunkDto[];
+}
+
+export interface AgentE2EWriteStartResult {
+  uploadId: string;
+  agentEphemeralPubKey: string;
+}
+
+export interface AgentE2EWriteChunkResult {
+  ok: boolean;
+  done: boolean;
+  sizeBytes?: string;
+  sha256?: string | null;
+  mtimeMs?: string;
+}
+
 type RpcResponseType =
   | 'fs.list.res'
   | 'fs.op.res'
   | 'fs.write.res'
+  | 'fs.write.e2e.ready'
+  | 'fs.write.e2e.ack'
   | 'p2p.answer';
 
 interface PendingRpcEntry {
@@ -93,6 +120,19 @@ interface PendingReadStreamEntry {
   started: boolean;
   resolveStart: (result: AgentReadStreamResult) => void;
   rejectStart: (err: Error) => void;
+}
+
+interface PendingE2EReadEntry {
+  deviceId: string;
+  expectedSeq: number;
+  agentEphemeralPubKey: string | null;
+  totalBytes: number | null;
+  sha256: string;
+  totalEncryptedBytes: number;
+  chunks: E2EEncryptedChunkDto[];
+  timer: NodeJS.Timeout;
+  resolve: (result: AgentE2EReadResult) => void;
+  reject: (err: Error) => void;
 }
 
 interface AgentMessageBase {
@@ -171,6 +211,7 @@ export class AgentGatewayService
     string,
     PendingReadStreamEntry
   >();
+  private readonly pendingE2EReads = new Map<string, PendingE2EReadEntry>();
   private readonly onAuthenticatedCallbacks: Array<(deviceId: string) => void> =
     [];
   private wss: WebSocketServer | null = null;
@@ -747,6 +788,198 @@ export class AgentGatewayService
     };
   }
 
+  requestE2ERead(
+    deviceId: string,
+    rootId: string,
+    relativePath: string,
+    clientEphemeralPubKey: string,
+  ): Promise<AgentE2EReadResult> {
+    if (this.pendingE2EReads.size >= 8) {
+      return Promise.reject(
+        new ServiceUnavailableException({
+          code: 'E2E_READ_BUSY',
+          messageKey: 'devices.errors.agentError',
+        }),
+      );
+    }
+    const socket = this.getLiveSocketOrThrow(deviceId);
+    const reqId = randomUUID();
+
+    return new Promise<AgentE2EReadResult>((resolve, reject) => {
+      const onTimeout = () => {
+        const existing = this.pendingE2EReads.get(reqId);
+        if (!existing) {
+          return;
+        }
+        clearTimeout(existing.timer);
+        this.pendingE2EReads.delete(reqId);
+        existing.reject(
+          new GatewayTimeoutException({
+            code: 'DEVICE_RPC_TIMEOUT',
+            messageKey: 'devices.errors.rpcTimeout',
+          }),
+        );
+      };
+
+      const entry: PendingE2EReadEntry = {
+        deviceId,
+        expectedSeq: 0,
+        agentEphemeralPubKey: null,
+        totalBytes: null,
+        sha256: '',
+        totalEncryptedBytes: 0,
+        chunks: [],
+        timer: setTimeout(onTimeout, STREAM_TIMEOUT_MS),
+        resolve,
+        reject,
+      };
+
+      this.pendingE2EReads.set(reqId, entry);
+
+      try {
+        socket.send(
+          JSON.stringify({
+            type: 'fs.read.e2e.start',
+            reqId,
+            rootId,
+            relativePath,
+            clientEphemeralPubKey,
+            chunkSize: STREAM_CHUNK_SIZE,
+          }),
+        );
+      } catch {
+        clearTimeout(entry.timer);
+        this.pendingE2EReads.delete(reqId);
+        reject(this.createDeviceOfflineException());
+      }
+    });
+  }
+
+  async requestE2EWriteStart(
+    deviceId: string,
+    rootId: string,
+    relativePath: string,
+    totalBytes: number,
+    clientEphemeralPubKey: string,
+  ): Promise<AgentE2EWriteStartResult> {
+    let uploadId = '';
+    const res = await this.sendRpcRequest(
+      deviceId,
+      'fs.write.e2e.ready',
+      RPC_TIMEOUT_MS,
+      (reqId) => {
+        uploadId = reqId;
+        return {
+          type: 'fs.write.e2e.start',
+          reqId,
+          rootId,
+          relativePath,
+          totalBytes,
+          clientEphemeralPubKey,
+        };
+      },
+    );
+
+    if (res.ok !== true) {
+      throw this.mapAgentError(res.error);
+    }
+
+    const agentEphemeralPubKey =
+      typeof res.agentEphemeralPubKey === 'string'
+        ? res.agentEphemeralPubKey.trim().slice(0, 512)
+        : '';
+    if (!agentEphemeralPubKey) {
+      throw new BadGatewayException({
+        code: 'DEVICE_AGENT_ERROR',
+        messageKey: 'devices.errors.agentError',
+        details: { agentError: 'Missing agentEphemeralPubKey in E2E write ready response' },
+      });
+    }
+
+    return {
+      uploadId,
+      agentEphemeralPubKey,
+    };
+  }
+
+  async requestE2EWriteChunk(
+    deviceId: string,
+    uploadId: string,
+    seq: number,
+    nonceB64: string,
+    ciphertextB64: string,
+    done: boolean,
+  ): Promise<AgentE2EWriteChunkResult> {
+    const socket = this.getLiveSocketOrThrow(deviceId);
+    if (this.pendingRpc.has(uploadId)) {
+      throw new ConflictException({
+        code: 'E2E_UPLOAD_CHUNK_IN_FLIGHT',
+        messageKey: 'devices.errors.uploadChunkInFlight',
+      });
+    }
+
+    const timeoutMs = done ? STREAM_TIMEOUT_MS : RPC_TIMEOUT_MS;
+    const res = await new Promise<Record<string, unknown>>(
+      (resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.pendingRpc.delete(uploadId);
+          reject(
+            new GatewayTimeoutException({
+              code: 'DEVICE_RPC_TIMEOUT',
+              messageKey: 'devices.errors.rpcTimeout',
+            }),
+          );
+        }, timeoutMs);
+
+        this.pendingRpc.set(uploadId, {
+          deviceId,
+          expectedType: 'fs.write.e2e.ack',
+          resolve,
+          reject,
+          timer,
+        });
+
+        try {
+          socket.send(
+            JSON.stringify({
+              type: 'fs.write.e2e.chunk',
+              reqId: uploadId,
+              seq,
+              nonceB64,
+              ciphertextB64,
+              done,
+            }),
+          );
+        } catch {
+          clearTimeout(timer);
+          this.pendingRpc.delete(uploadId);
+          reject(this.createDeviceOfflineException());
+        }
+      },
+    );
+
+    if (res.ok !== true) {
+      throw this.mapAgentError(res.error);
+    }
+
+    const sizeBytes = this.parseNonNegativeBigInt(res.sizeBytes);
+    const mtimeMs = this.parseNonNegativeBigInt(res.mtimeMs);
+    const sha256 =
+      typeof res.sha256 === 'string' && res.sha256.trim()
+        ? res.sha256.trim().slice(0, 128)
+        : res.sha256 === null
+          ? null
+          : undefined;
+
+    return {
+      ok: true,
+      done: res.done === true || done,
+      ...(sizeBytes !== null ? { sizeBytes: sizeBytes.toString() } : {}),
+      ...(sha256 !== undefined ? { sha256 } : {}),
+      ...(mtimeMs !== null ? { mtimeMs: mtimeMs.toString() } : {}),
+    };
+  }
+
   private handleConnection(socket: WebSocket): void {
     const nonce = randomBytes(32).toString('hex');
     const ctx: ConnectionContext = {
@@ -874,11 +1107,16 @@ export class AgentGatewayService
       case 'fs.list.res':
       case 'fs.op.res':
       case 'fs.write.res':
+      case 'fs.write.e2e.ready':
+      case 'fs.write.e2e.ack':
       case 'p2p.answer':
         this.handleRpcResponse(ctx.authenticatedDeviceId, type, msg);
         break;
       case 'fs.read.chunk':
         this.handleReadChunk(ctx.authenticatedDeviceId, msg);
+        break;
+      case 'fs.read.e2e.chunk':
+        this.handleE2EReadChunk(ctx.authenticatedDeviceId, msg);
         break;
       case 'fs.read.error':
         this.handleReadError(ctx.authenticatedDeviceId, msg);
@@ -1612,12 +1850,145 @@ export class AgentGatewayService
     }
   }
 
+  private handleE2EReadChunk(
+    deviceId: string,
+    msg: Record<string, unknown>,
+  ): void {
+    const reqId = typeof msg.reqId === 'string' ? msg.reqId : '';
+    if (!reqId) {
+      return;
+    }
+
+    const entry = this.pendingE2EReads.get(reqId);
+    if (!entry || entry.deviceId !== deviceId) {
+      return;
+    }
+
+    const seq = typeof msg.seq === 'number' ? msg.seq : -1;
+    if (seq !== entry.expectedSeq) {
+      clearTimeout(entry.timer);
+      this.pendingE2EReads.delete(reqId);
+      entry.reject(
+        new BadGatewayException({
+          code: 'DEVICE_STREAM_PROTOCOL_ERROR',
+          messageKey: 'devices.errors.streamProtocolError',
+        }),
+      );
+      return;
+    }
+    entry.expectedSeq += 1;
+
+    // Reset inactivity timeout on each received encrypted chunk
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => {
+      const existing = this.pendingE2EReads.get(reqId);
+      if (!existing) {
+        return;
+      }
+      this.pendingE2EReads.delete(reqId);
+      existing.reject(
+        new GatewayTimeoutException({
+          code: 'DEVICE_RPC_TIMEOUT',
+          messageKey: 'devices.errors.rpcTimeout',
+        }),
+      );
+    }, STREAM_TIMEOUT_MS);
+
+    if (
+      typeof msg.agentEphemeralPubKey === 'string' &&
+      msg.agentEphemeralPubKey.trim().length > 0
+    ) {
+      entry.agentEphemeralPubKey = msg.agentEphemeralPubKey.trim().slice(0, 512);
+    }
+
+    if (
+      typeof msg.nonceB64 !== 'string' ||
+      typeof msg.ciphertextB64 !== 'string'
+    ) {
+      clearTimeout(entry.timer);
+      this.pendingE2EReads.delete(reqId);
+      entry.reject(
+        new BadGatewayException({
+          code: 'DEVICE_STREAM_PROTOCOL_ERROR',
+          messageKey: 'devices.errors.streamProtocolError',
+        }),
+      );
+      return;
+    }
+
+    // Zero-knowledge relay: NEVER decrypt ciphertext; bound accumulated encrypted payload at 64 MiB
+    const approxEncryptedBytes =
+      Math.ceil((msg.ciphertextB64.length * 3) / 4) +
+      Math.ceil((msg.nonceB64.length * 3) / 4);
+    entry.totalEncryptedBytes += approxEncryptedBytes;
+    if (entry.totalEncryptedBytes > MAX_E2E_READ_PAYLOAD_BYTES) {
+      clearTimeout(entry.timer);
+      this.pendingE2EReads.delete(reqId);
+      entry.reject(
+        new PayloadTooLargeException({
+          code: 'E2E_PAYLOAD_TOO_LARGE',
+          messageKey: 'devices.errors.e2ePayloadTooLarge',
+        }),
+      );
+      return;
+    }
+
+    entry.chunks.push({
+      seq,
+      nonceB64: msg.nonceB64,
+      ciphertextB64: msg.ciphertextB64,
+    });
+
+    if (
+      typeof msg.totalBytes === 'number' &&
+      Number.isInteger(msg.totalBytes) &&
+      msg.totalBytes >= 0
+    ) {
+      entry.totalBytes = msg.totalBytes;
+    }
+
+    if (typeof msg.sha256 === 'string' && msg.sha256.trim()) {
+      entry.sha256 = msg.sha256.trim().slice(0, 128);
+    }
+
+    if (msg.done === true) {
+      clearTimeout(entry.timer);
+      this.pendingE2EReads.delete(reqId);
+
+      if (!entry.agentEphemeralPubKey) {
+        entry.reject(
+          new BadGatewayException({
+            code: 'DEVICE_STREAM_PROTOCOL_ERROR',
+            messageKey: 'devices.errors.streamProtocolError',
+          }),
+        );
+        return;
+      }
+
+      entry.resolve({
+        sessionId: reqId,
+        agentEphemeralPubKey: entry.agentEphemeralPubKey,
+        totalBytes: entry.totalBytes ?? 0,
+        sha256: entry.sha256,
+        chunks: entry.chunks,
+      });
+    }
+  }
+
   private handleReadError(
     deviceId: string,
     msg: Record<string, unknown>,
   ): void {
     const reqId = typeof msg.reqId === 'string' ? msg.reqId : '';
     if (!reqId) {
+      return;
+    }
+
+    const e2eEntry = this.pendingE2EReads.get(reqId);
+    if (e2eEntry && e2eEntry.deviceId === deviceId) {
+      clearTimeout(e2eEntry.timer);
+      this.pendingE2EReads.delete(reqId);
+      e2eEntry.reject(this.mapAgentError(msg.error));
       return;
     }
 
@@ -1665,6 +2036,14 @@ export class AgentGatewayService
         }
       }
     }
+
+    for (const [reqId, e2eEntry] of this.pendingE2EReads.entries()) {
+      if (e2eEntry.deviceId === deviceId) {
+        clearTimeout(e2eEntry.timer);
+        this.pendingE2EReads.delete(reqId);
+        e2eEntry.reject(offlineErr);
+      }
+    }
   }
 
   private rejectAllPending(reason: string): void {
@@ -1689,6 +2068,12 @@ export class AgentGatewayService
       } else {
         streamEntry.stream.destroy(offlineErr);
       }
+    }
+
+    for (const [reqId, e2eEntry] of this.pendingE2EReads.entries()) {
+      clearTimeout(e2eEntry.timer);
+      this.pendingE2EReads.delete(reqId);
+      e2eEntry.reject(offlineErr);
     }
   }
 
@@ -1715,6 +2100,17 @@ export class AgentGatewayService
       return new ForbiddenException({
         code: 'DEVICE_PERMISSION_DENIED',
         messageKey: 'devices.errors.permissionDenied',
+        details: { agentError: message },
+      });
+    }
+    if (
+      upper.includes('EXCEEDS MAX') ||
+      upper.includes('TOO LARGE') ||
+      upper.includes('PAYLOAD_TOO_LARGE')
+    ) {
+      return new PayloadTooLargeException({
+        code: 'DEVICE_FILE_TOO_LARGE',
+        messageKey: 'errors.fileTooLarge',
         details: { agentError: message },
       });
     }
