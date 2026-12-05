@@ -106,7 +106,7 @@ export class FilesController {
   }
 
   @Post('upload')
-  @Throttle({ default: { ttl: 60_000, limit: 20 } })
+  @Throttle({ default: { ttl: 60_000, limit: 120 } })
   @UseInterceptors(
     FilesInterceptor('files', 50, {
       storage: diskStorage({

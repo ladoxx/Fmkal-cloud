@@ -160,6 +160,65 @@ export async function deleteFolder(id: string): Promise<void> {
   });
 }
 
+// Cloudflare Tunnel Free plan drops single HTTP requests > 100 MB, and backend
+// Multer caps each request at 50 files. Batch folder/multi-file uploads into
+// safe chunks (max 15 files & max 45 MB per request) so tunnels never reset.
+const MAX_UPLOAD_BATCH_FILES = 15;
+const MAX_UPLOAD_BATCH_BYTES = 45 * 1024 * 1024; // 45 MB
+
+interface UploadBatch {
+  readonly files: File[];
+  readonly relativePaths?: string[];
+  readonly totalBytes: number;
+}
+
+function buildUploadBatches(
+  files: readonly File[],
+  relativePaths?: readonly string[],
+): UploadBatch[] {
+  const hasPaths =
+    Array.isArray(relativePaths) && relativePaths.length === files.length;
+  const batches: UploadBatch[] = [];
+  let currentFiles: File[] = [];
+  let currentPaths: string[] = [];
+  let currentBytes = 0;
+
+  for (let i = 0; i < files.length; i += 1) {
+    const file = files[i];
+    const fileSize = Math.max(0, file.size);
+    const wouldExceedCount = currentFiles.length >= MAX_UPLOAD_BATCH_FILES;
+    const wouldExceedBytes =
+      currentFiles.length > 0 && currentBytes + fileSize > MAX_UPLOAD_BATCH_BYTES;
+
+    if (wouldExceedCount || wouldExceedBytes) {
+      batches.push({
+        files: currentFiles,
+        relativePaths: hasPaths ? currentPaths : undefined,
+        totalBytes: currentBytes,
+      });
+      currentFiles = [];
+      currentPaths = [];
+      currentBytes = 0;
+    }
+
+    currentFiles.push(file);
+    if (hasPaths) {
+      currentPaths.push(relativePaths[i]);
+    }
+    currentBytes += fileSize;
+  }
+
+  if (currentFiles.length > 0) {
+    batches.push({
+      files: currentFiles,
+      relativePaths: hasPaths ? currentPaths : undefined,
+      totalBytes: currentBytes,
+    });
+  }
+
+  return batches;
+}
+
 export async function uploadFiles(
   files: readonly File[] | FileList,
   folderId?: string | null,
@@ -170,54 +229,61 @@ export async function uploadFiles(
     return [];
   }
 
-  const buildFormData = (): FormData => {
-    const formData = new FormData();
-    fileArray.forEach((file) => {
-      formData.append('files', file);
-    });
-    if (folderId) {
-      formData.append('folderId', folderId);
-    }
-    if (relativePaths && relativePaths.length > 0) {
-      formData.append('relativePaths', JSON.stringify(relativePaths));
-    }
-    return formData;
-  };
+  const batches = buildUploadBatches(fileArray, relativePaths);
+  const uploadedAll: FileItemDto[] = [];
 
-  const response = await fetchWithAuthRetry(
-    `${API_BASE_PREFIX}/files/upload`,
-    (token) => {
-      const headers: Record<string, string> = {
-        Accept: 'application/json',
-      };
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
+  for (const batch of batches) {
+    const buildFormData = (): FormData => {
+      const formData = new FormData();
+      batch.files.forEach((file) => {
+        formData.append('files', file);
+      });
+      if (folderId) {
+        formData.append('folderId', folderId);
       }
-      return {
-        method: 'POST',
-        credentials: 'include',
-        headers,
-        body: buildFormData(),
-      };
-    },
-  );
+      if (batch.relativePaths && batch.relativePaths.length > 0) {
+        formData.append('relativePaths', JSON.stringify(batch.relativePaths));
+      }
+      return formData;
+    };
 
-  if (!response.ok) {
-    throw await parseErrorResponse(response);
+    const response = await fetchWithAuthRetry(
+      `${API_BASE_PREFIX}/files/upload`,
+      (token) => {
+        const headers: Record<string, string> = {
+          Accept: 'application/json',
+        };
+        if (token) {
+          headers.Authorization = `Bearer ${token}`;
+        }
+        return {
+          method: 'POST',
+          credentials: 'include',
+          headers,
+          body: buildFormData(),
+        };
+      },
+    );
+
+    if (!response.ok) {
+      throw await parseErrorResponse(response);
+    }
+
+    const payload = (await response.json()) as ApiResponse<FileItemDto[]>;
+    if (!payload.success || !payload.data) {
+      throw new ApiError({
+        status: response.status,
+        code: payload.error?.code ?? `HTTP_${response.status}`,
+        messageKey:
+          payload.error?.messageKey ?? defaultErrorMessageKey(response.status),
+        details: payload.error?.details,
+      });
+    }
+
+    uploadedAll.push(...payload.data);
   }
 
-  const payload = (await response.json()) as ApiResponse<FileItemDto[]>;
-  if (!payload.success || !payload.data) {
-    throw new ApiError({
-      status: response.status,
-      code: payload.error?.code ?? `HTTP_${response.status}`,
-      messageKey:
-        payload.error?.messageKey ?? defaultErrorMessageKey(response.status),
-      details: payload.error?.details,
-    });
-  }
-
-  return payload.data;
+  return uploadedAll;
 }
 
 export function uploadFilesWithProgress(
@@ -232,17 +298,27 @@ export function uploadFilesWithProgress(
     return Promise.resolve([]);
   }
 
-  const sendXhr = (token: string | null): Promise<{ status: number; text: string }> =>
+  const batches = buildUploadBatches(fileArray, relativePaths);
+  const grandTotalBytes = Math.max(
+    1,
+    batches.reduce((sum, b) => sum + Math.max(1, b.totalBytes), 0),
+  );
+
+  const sendBatchXhr = (
+    batch: UploadBatch,
+    completedBytesBefore: number,
+    token: string | null,
+  ): Promise<{ status: number; text: string }> =>
     new Promise((resolve, reject) => {
       const formData = new FormData();
-      fileArray.forEach((file) => {
+      batch.files.forEach((file) => {
         formData.append('files', file);
       });
       if (folderId) {
         formData.append('folderId', folderId);
       }
-      if (relativePaths && relativePaths.length > 0) {
-        formData.append('relativePaths', JSON.stringify(relativePaths));
+      if (batch.relativePaths && batch.relativePaths.length > 0) {
+        formData.append('relativePaths', JSON.stringify(batch.relativePaths));
       }
 
       const xhr = new XMLHttpRequest();
@@ -253,9 +329,14 @@ export function uploadFilesWithProgress(
         xhr.setRequestHeader('Authorization', `Bearer ${token}`);
       }
 
+      const batchWeight = Math.max(1, batch.totalBytes);
       xhr.upload.onprogress = (event) => {
         if (event.lengthComputable && event.total > 0) {
-          const pct = Math.min(100, Math.round((event.loaded / event.total) * 100));
+          const batchLoaded = (event.loaded / event.total) * batchWeight;
+          const pct = Math.min(
+            99,
+            Math.round(((completedBytesBefore + batchLoaded) / grandTotalBytes) * 100),
+          );
           onProgress(pct);
         }
       };
@@ -278,39 +359,54 @@ export function uploadFilesWithProgress(
     });
 
   return (async () => {
-    let result = await sendXhr(getAccessToken());
-    if (result.status === 401) {
-      const refreshed = await refreshAccessToken();
-      if (refreshed?.accessToken) {
-        result = await sendXhr(refreshed.accessToken);
+    const uploadedAll: FileItemDto[] = [];
+    let completedBytes = 0;
+
+    for (const batch of batches) {
+      let result = await sendBatchXhr(batch, completedBytes, getAccessToken());
+      if (result.status === 401) {
+        const refreshed = await refreshAccessToken();
+        if (refreshed?.accessToken) {
+          result = await sendBatchXhr(
+            batch,
+            completedBytes,
+            refreshed.accessToken,
+          );
+        }
       }
-    }
 
-    let payload: ApiResponse<FileItemDto[]> | null = null;
-    try {
-      payload = JSON.parse(result.text) as ApiResponse<FileItemDto[]>;
-    } catch {
-      payload = null;
-    }
+      let payload: ApiResponse<FileItemDto[]> | null = null;
+      try {
+        payload = JSON.parse(result.text) as ApiResponse<FileItemDto[]>;
+      } catch {
+        payload = null;
+      }
 
-    if (
-      result.status < 200 ||
-      result.status >= 300 ||
-      !payload ||
-      !payload.success ||
-      !payload.data
-    ) {
-      throw new ApiError({
-        status: result.status,
-        code: payload?.error?.code ?? `HTTP_${result.status}`,
-        messageKey:
-          payload?.error?.messageKey ?? defaultErrorMessageKey(result.status),
-        details: payload?.error?.details,
-      });
+      if (
+        result.status < 200 ||
+        result.status >= 300 ||
+        !payload ||
+        !payload.success ||
+        !payload.data
+      ) {
+        throw new ApiError({
+          status: result.status,
+          code: payload?.error?.code ?? `HTTP_${result.status}`,
+          messageKey:
+            payload?.error?.messageKey ?? defaultErrorMessageKey(result.status),
+          details: payload?.error?.details,
+        });
+      }
+
+      uploadedAll.push(...payload.data);
+      completedBytes += Math.max(1, batch.totalBytes);
+      onProgress(
+        Math.min(99, Math.round((completedBytes / grandTotalBytes) * 100)),
+      );
     }
 
     onProgress(100);
-    return payload.data;
+    return uploadedAll;
   })();
 }
 

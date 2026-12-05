@@ -9,10 +9,13 @@ import {
   FolderOpen,
   FolderPlus,
   Globe,
+  Image as ImageIcon,
   RefreshCw,
   ShieldCheck,
+  Smartphone,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   AmbientGlowCard,
@@ -25,7 +28,9 @@ import {
   deleteBrowserEntry,
   downloadBrowserFile,
   ensureFolderPermission,
+  getBrowserFile,
   isBrowserFolderApiSupported,
+  isBrowserImageFileName,
   listBrowserDirectory,
   listSavedBrowserFolders,
   pickAndSaveBrowserFolder,
@@ -80,6 +85,48 @@ export function BrowserFoldersPanel() {
   const [entries, setEntries] = useState<BrowserFolderEntry[]>([]);
   const [loadingEntries, setLoadingEntries] = useState<boolean>(false);
   const [newFolderName, setNewFolderName] = useState<string>('');
+  const [previewImage, setPreviewImage] = useState<{
+    readonly name: string;
+    readonly url: string;
+  } | null>(null);
+
+  const closePreviewImage = useCallback(() => {
+    setPreviewImage((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url);
+      return null;
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewImage) {
+        URL.revokeObjectURL(previewImage.url);
+      }
+    };
+  }, [previewImage]);
+
+  const handlePreviewBrowserImage = async (name: string) => {
+    try {
+      let file: File | null = null;
+      if (activeFolder) {
+        file = await getBrowserFile(activeFolder.handle, pathSegments, name);
+      } else if (activeFallback) {
+        const targetRel =
+          pathSegments.length > 0 ? `${pathSegments.join('/')}/${name}` : name;
+        file =
+          activeFallback.files.find((f) => f.relativePath === targetRel)?.file ??
+          null;
+      }
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      setPreviewImage((prev) => {
+        if (prev) URL.revokeObjectURL(prev.url);
+        return { name, url };
+      });
+    } catch {
+      setError(t('devices.browserFolder.readError'));
+    }
+  };
 
   const loadFolders = useCallback(async () => {
     try {
@@ -360,6 +407,16 @@ export function BrowserFoldersPanel() {
         </div>
       )}
 
+      <div className="mb-3 flex items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-[11px] border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)] text-[var(--fmkal-text-secondary)]">
+        <Smartphone
+          size={14}
+          className="text-[var(--fmkal-cyber-electric)] shrink-0 mt-0.5"
+        />
+        <span>
+          <strong>Sadece bu bilgisayarda geçerlidir:</strong> Tarayıcı klasörü bu PC&apos;deki tarayıcıya bağlıdır (Fotoğraflar sayfasında da önizlenir). PC dosyalarınıza <strong>telefondan</strong> erişmek için aşağıdaki <strong>Tailscale + WebDAV</strong> veya <strong>FMKAL Go Agent</strong> yöntemini kullanın.
+        </span>
+      </div>
+
       {error && (
         <div
           role="alert"
@@ -588,6 +645,8 @@ export function BrowserFoldersPanel() {
                               computeFallbackEntries(activeFallback, next),
                             );
                           }
+                        } else if (isBrowserImageFileName(entry.name)) {
+                          void handlePreviewBrowserImage(entry.name);
                         } else if (activeFolder) {
                           void downloadBrowserFile(
                             activeFolder.handle,
@@ -603,6 +662,11 @@ export function BrowserFoldersPanel() {
                         <Folder
                           size={15}
                           className="text-[var(--fmkal-cyber-electric)] shrink-0"
+                        />
+                      ) : isBrowserImageFileName(entry.name) ? (
+                        <ImageIcon
+                          size={15}
+                          className="text-[var(--fmkal-accent-emerald)] shrink-0"
                         />
                       ) : (
                         <FileIcon
@@ -659,6 +723,35 @@ export function BrowserFoldersPanel() {
           </div>
         )}
       </CyberGlassModal>
+
+      {previewImage && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+          onClick={closePreviewImage}
+        >
+          <div
+            className="relative max-w-4xl max-h-[90vh] flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-full flex items-center justify-between gap-4 text-white text-xs">
+              <span className="truncate font-medium">{previewImage.name}</span>
+              <button
+                type="button"
+                onClick={closePreviewImage}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                aria-label={t('common.close')}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <img
+              src={previewImage.url}
+              alt={previewImage.name}
+              className="max-h-[82vh] max-w-full rounded-xl object-contain shadow-2xl"
+            />
+          </div>
+        </div>
+      )}
     </AmbientGlowCard>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   BookOpen,
@@ -6,18 +6,27 @@ import {
   ChevronUp,
   Download,
   Film,
+  FolderOpen,
   Image as ImageIcon,
   Laptop,
   Music,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { DeviceStatus, UserRole } from '@fmkal/shared';
 import type { UnifiedDeviceEntryDto } from '@fmkal/shared';
-import { AmbientGlowCard, useToast } from '../../design-system';
+import { AmbientGlowCard, GlassButton, useToast } from '../../design-system';
 import type { AmbientGlowVariant } from '../../design-system';
 import { isApiError } from '../../lib/apiClient';
 import { useAuth } from '../../stores/authStore';
+import {
+  ensureFolderPermission,
+  listSavedBrowserFolders,
+  scanBrowserFolderPhotos,
+  type LocalBrowserPhotoItem,
+  type SavedBrowserFolder,
+} from './browserFolderStorage';
 import {
   DeviceMediaPreviewModal,
   isPreviewableDeviceFile,
@@ -79,6 +88,79 @@ export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
     useState<UnifiedDeviceEntryDto | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
 
+  // Local Browser Folder Photos (for PC zero-install connected folders)
+  const [browserFolders, setBrowserFolders] = useState<SavedBrowserFolder[]>([]);
+  const [browserPhotos, setBrowserPhotos] = useState<
+    readonly { readonly item: LocalBrowserPhotoItem; readonly thumbUrl: string }[]
+  >([]);
+  const [needsBrowserPerm, setNeedsBrowserPerm] = useState<boolean>(false);
+  const [loadingBrowserPhotos, setLoadingBrowserPhotos] = useState<boolean>(false);
+  const [localLightbox, setLocalLightbox] = useState<{
+    readonly name: string;
+    readonly folderName: string;
+    readonly url: string;
+  } | null>(null);
+
+  const loadLocalBrowserPhotos = useCallback(
+    async (promptPermission: boolean) => {
+      if (kind !== 'photos' || isDemo) return;
+      setLoadingBrowserPhotos(true);
+      try {
+        const saved = await listSavedBrowserFolders();
+        setBrowserFolders(saved);
+        if (saved.length === 0) {
+          setNeedsBrowserPerm(false);
+          setBrowserPhotos([]);
+          return;
+        }
+
+        let anyMissingPerm = false;
+        const collected: LocalBrowserPhotoItem[] = [];
+        for (const folder of saved) {
+          const ok = await ensureFolderPermission(
+            folder.handle,
+            promptPermission,
+            'read',
+          );
+          if (!ok) {
+            anyMissingPerm = true;
+            continue;
+          }
+          const items = await scanBrowserFolderPhotos(folder, 36, 3);
+          collected.push(...items);
+        }
+
+        setNeedsBrowserPerm(anyMissingPerm && collected.length === 0);
+        const mapped = collected.slice(0, 48).map((item) => ({
+          item,
+          thumbUrl: URL.createObjectURL(item.file),
+        }));
+        setBrowserPhotos((prev) => {
+          prev.forEach((p) => URL.revokeObjectURL(p.thumbUrl));
+          return mapped;
+        });
+      } catch {
+        // Ignore IndexedDB errors on unsupported browsers
+      } finally {
+        setLoadingBrowserPhotos(false);
+      }
+    },
+    [isDemo, kind],
+  );
+
+  useEffect(() => {
+    void loadLocalBrowserPhotos(false);
+  }, [loadLocalBrowserPhotos]);
+
+  useEffect(() => {
+    return () => {
+      setBrowserPhotos((prev) => {
+        prev.forEach((p) => URL.revokeObjectURL(p.thumbUrl));
+        return [];
+      });
+    };
+  }, []);
+
   useEffect(() => {
     if (isDemo) {
       setEntries([]);
@@ -113,7 +195,12 @@ export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
     });
   }, [entries, kind]);
 
-  if (isDemo || matchingEntries.length === 0) {
+  const hasBrowserPhotoSection =
+    kind === 'photos' &&
+    !isDemo &&
+    (browserPhotos.length > 0 || (browserFolders.length > 0 && needsBrowserPerm));
+
+  if (isDemo || (matchingEntries.length === 0 && !hasBrowserPhotoSection)) {
     return null;
   }
 
@@ -193,6 +280,71 @@ export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
 
   return (
     <>
+      {hasBrowserPhotoSection && (
+        <AmbientGlowCard glow="emerald" glowIntensity="subtle" padding="sm">
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <FolderOpen
+                  size={15}
+                  className="text-[var(--fmkal-accent-emerald)] shrink-0"
+                  aria-hidden="true"
+                />
+                <h2 className="text-xs font-semibold text-[var(--fmkal-text-primary)] truncate">
+                  Bağlı PC Klasörü Fotoğrafları (Bu Cihaz)
+                </h2>
+                {browserPhotos.length > 0 && (
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-mono bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)] shrink-0">
+                    {browserPhotos.length}
+                  </span>
+                )}
+              </div>
+              {needsBrowserPerm && (
+                <GlassButton
+                  size="sm"
+                  variant="emerald"
+                  loading={loadingBrowserPhotos}
+                  onClick={() => void loadLocalBrowserPhotos(true)}
+                >
+                  Klasör İznini Onayla ve Göster
+                </GlassButton>
+              )}
+            </div>
+
+            {browserPhotos.length > 0 && (
+              <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
+                {browserPhotos.map(({ item, thumbUrl }) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() =>
+                      setLocalLightbox({
+                        name: item.name,
+                        folderName: item.folderName,
+                        url: thumbUrl,
+                      })
+                    }
+                    className="group relative aspect-square rounded-xl overflow-hidden border border-[var(--fmkal-border-glass)] bg-[var(--fmkal-surface-input)] cursor-pointer"
+                    title={`${item.folderName}/${item.relativePath}`}
+                  >
+                    <img
+                      src={thumbUrl}
+                      alt={item.name}
+                      loading="lazy"
+                      className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 to-transparent px-1.5 py-1 text-[10px] text-white truncate">
+                      {item.name}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </AmbientGlowCard>
+      )}
+
+      {matchingEntries.length > 0 && (
       <AmbientGlowCard
         glow={KIND_GLOW[kind]}
         glowIntensity="subtle"
@@ -299,6 +451,38 @@ export function DeviceMediaStrip({ kind }: DeviceMediaStripProps) {
           )}
         </div>
       </AmbientGlowCard>
+      )}
+
+      {localLightbox && (
+        <div
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+          onClick={() => setLocalLightbox(null)}
+        >
+          <div
+            className="relative max-w-5xl max-h-[90vh] flex flex-col items-center gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="w-full flex items-center justify-between gap-4 text-white text-xs">
+              <span className="truncate font-medium">
+                {localLightbox.folderName} / {localLightbox.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => setLocalLightbox(null)}
+                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 cursor-pointer"
+                aria-label={t('common.close')}
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <img
+              src={localLightbox.url}
+              alt={localLightbox.name}
+              className="max-h-[82vh] max-w-full rounded-xl object-contain shadow-2xl"
+            />
+          </div>
+        </div>
+      )}
 
       {previewEntry && (
         <DeviceMediaPreviewModal

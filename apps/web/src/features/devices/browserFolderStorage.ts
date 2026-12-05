@@ -107,21 +107,67 @@ export async function removeSavedBrowserFolder(id: string): Promise<void> {
   });
 }
 
+const SYSTEM_IGNORED_FILES = new Set([
+  'desktop.ini',
+  'thumbs.db',
+  '.ds_store',
+]);
+
+const BROWSER_PHOTO_EXTS = new Set([
+  'jpg',
+  'jpeg',
+  'png',
+  'webp',
+  'gif',
+  'avif',
+  'bmp',
+]);
+
+export interface LocalBrowserPhotoItem {
+  readonly id: string;
+  readonly folderId: string;
+  readonly folderName: string;
+  readonly name: string;
+  readonly relativePath: string;
+  readonly sizeBytes: number;
+  readonly lastModified: number;
+  readonly file: File;
+}
+
+export function isBrowserImageFileName(name: string): boolean {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot === name.length - 1) return false;
+  return BROWSER_PHOTO_EXTS.has(name.slice(dot + 1).toLowerCase());
+}
+
 export async function ensureFolderPermission(
   handle: FileSystemDirectoryHandle,
   promptUser = true,
+  mode: 'read' | 'readwrite' = 'readwrite',
 ): Promise<boolean> {
   const permHandle = handle as PermissionHandle;
-  if (permHandle.queryPermission) {
-    const current = await permHandle.queryPermission({ mode: 'readwrite' });
-    if (current === 'granted') return true;
+  const tryMode = async (m: 'read' | 'readwrite'): Promise<boolean> => {
+    try {
+      if (permHandle.queryPermission) {
+        const current = await permHandle.queryPermission({ mode: m });
+        if (current === 'granted') return true;
+      }
+      if (!promptUser) return false;
+      if (permHandle.requestPermission) {
+        const next = await permHandle.requestPermission({ mode: m });
+        return next === 'granted';
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (await tryMode(mode)) return true;
+  if (mode === 'readwrite') {
+    return tryMode('read');
   }
-  if (!promptUser) return false;
-  if (permHandle.requestPermission) {
-    const next = await permHandle.requestPermission({ mode: 'readwrite' });
-    return next === 'granted';
-  }
-  return true;
+  return false;
 }
 
 async function resolveSubdir(
@@ -144,6 +190,9 @@ export async function listBrowserDirectory(
   if (!dir.values) return entries;
 
   for await (const entry of dir.values()) {
+    if (SYSTEM_IGNORED_FILES.has(entry.name.toLowerCase())) {
+      continue;
+    }
     if (entry.kind === 'directory') {
       entries.push({
         name: entry.name,
@@ -152,12 +201,20 @@ export async function listBrowserDirectory(
         lastModified: 0,
       });
     } else {
-      const file = await entry.getFile();
+      let sizeBytes = 0;
+      let lastModified = 0;
+      try {
+        const file = await entry.getFile();
+        sizeBytes = file.size;
+        lastModified = file.lastModified;
+      } catch {
+        // Locked / cloud-only placeholder (e.g., OneDrive stub) — keep entry visible without crashing
+      }
       entries.push({
         name: entry.name,
         isDir: false,
-        sizeBytes: file.size,
-        lastModified: file.lastModified,
+        sizeBytes,
+        lastModified,
       });
     }
   }
@@ -166,6 +223,74 @@ export async function listBrowserDirectory(
     if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
     return a.name.localeCompare(b.name);
   });
+}
+
+export async function getBrowserFile(
+  root: FileSystemDirectoryHandle,
+  pathSegments: readonly string[],
+  fileName: string,
+): Promise<File> {
+  const dir = await resolveSubdir(root, pathSegments);
+  const fileHandle = await dir.getFileHandle(fileName);
+  return fileHandle.getFile();
+}
+
+export async function scanBrowserFolderPhotos(
+  folder: SavedBrowserFolder,
+  maxCount = 48,
+  maxDepth = 3,
+): Promise<LocalBrowserPhotoItem[]> {
+  const granted = await ensureFolderPermission(folder.handle, false, 'read');
+  if (!granted) return [];
+
+  const results: LocalBrowserPhotoItem[] = [];
+
+  const walk = async (
+    dirHandle: FileSystemDirectoryHandle,
+    prefix: string,
+    depth: number,
+  ): Promise<void> => {
+    if (results.length >= maxCount || depth > maxDepth) return;
+    const iterable = dirHandle as PermissionHandle;
+    if (!iterable.values) return;
+
+    try {
+      for await (const entry of iterable.values()) {
+        if (results.length >= maxCount) break;
+        if (SYSTEM_IGNORED_FILES.has(entry.name.toLowerCase())) continue;
+
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.kind === 'directory') {
+          if (depth < maxDepth) {
+            await walk(entry, rel, depth + 1);
+          }
+        } else if (isBrowserImageFileName(entry.name)) {
+          try {
+            const file = await entry.getFile();
+            if (file.size > 0) {
+              results.push({
+                id: `${folder.id}:${rel}`,
+                folderId: folder.id,
+                folderName: folder.name,
+                name: entry.name,
+                relativePath: rel,
+                sizeBytes: file.size,
+                lastModified: file.lastModified,
+                file,
+              });
+            }
+          } catch {
+            // Skip unreadable / OneDrive cloud-only stub files safely
+          }
+        }
+      }
+    } catch {
+      // Skip restricted subdirectories safely
+    }
+  };
+
+  await walk(folder.handle, '', 0);
+  return results.sort((a, b) => b.lastModified - a.lastModified);
 }
 
 export async function createBrowserSubfolder(
