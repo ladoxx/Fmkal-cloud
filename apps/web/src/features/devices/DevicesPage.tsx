@@ -58,6 +58,7 @@ import {
   updateDeviceRoot,
 } from './devicesApi';
 import { DeviceFileBrowserModal } from './DeviceFileBrowserModal';
+import { PendingOperationsPanel } from './PendingOperationsPanel';
 
 interface AddFolderFormState {
   readonly open: boolean;
@@ -194,6 +195,7 @@ export function DevicesPage() {
     readonly device: StorageDeviceDto;
     readonly root: DeviceAllowedRootDto;
   } | null>(null);
+  const [opsRefreshSignal, setOpsRefreshSignal] = useState<number>(0);
 
   const resolveError = useCallback(
     (error: unknown): string => {
@@ -594,7 +596,10 @@ export function DevicesPage() {
             <GlassButton
               variant="glass"
               size="md"
-              onClick={() => void loadDevices(true)}
+              onClick={() => {
+                void loadDevices(true);
+                setOpsRefreshSignal((n) => n + 1);
+              }}
               loading={refreshing}
               leftIcon={<RefreshCw size={15} aria-hidden="true" />}
             >
@@ -680,6 +685,14 @@ export function DevicesPage() {
           </div>
         </AmbientGlowCard>
       </div>
+
+      {/* Pending & Recent Offline Operations Queue (non-DEMO users) */}
+      {!isDemo && (
+        <PendingOperationsPanel
+          refreshSignal={opsRefreshSignal}
+          onChanged={() => void loadDevices(true)}
+        />
+      )}
 
       {/* Error Banner */}
       {bannerError && (
@@ -1415,7 +1428,11 @@ export function DevicesPage() {
         <DeviceFileBrowserModal
           device={browsingTarget.device}
           root={browsingTarget.root}
-          onClose={() => setBrowsingTarget(null)}
+          onOperationQueued={() => setOpsRefreshSignal((n) => n + 1)}
+          onClose={() => {
+            setBrowsingTarget(null);
+            setOpsRefreshSignal((n) => n + 1);
+          }}
         />
       )}
     </div>

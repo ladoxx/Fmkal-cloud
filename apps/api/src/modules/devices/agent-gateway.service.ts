@@ -136,6 +136,8 @@ export class AgentGatewayService
     string,
     PendingReadStreamEntry
   >();
+  private readonly onAuthenticatedCallbacks: Array<(deviceId: string) => void> =
+    [];
   private wss: WebSocketServer | null = null;
   private httpServer: HttpServer | null = null;
   private upgradeHandler:
@@ -220,6 +222,10 @@ export class AgentGatewayService
       this.wss.close();
       this.wss = null;
     }
+  }
+
+  registerOnAuthenticated(cb: (deviceId: string) => void): void {
+    this.onAuthenticatedCallbacks.push(cb);
   }
 
   disconnectDevice(deviceId: string, reason = 'REVOKED'): void {
@@ -819,6 +825,16 @@ export class AgentGatewayService
       });
 
       this.logger.log(`Agent authenticated for device ${device.id}`);
+
+      for (const cb of this.onAuthenticatedCallbacks) {
+        try {
+          cb(device.id);
+        } catch (err) {
+          this.logger.warn(
+            `onAuthenticated callback failed for device ${device.id}: ${String(err)}`,
+          );
+        }
+      }
     } finally {
       ctx.authInFlight = false;
     }

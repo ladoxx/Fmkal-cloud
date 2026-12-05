@@ -944,7 +944,7 @@
       "renamedSuccess": "항목 이름이 변경되었습니다.",
       "deletedSuccess": "항목이 삭제되었습니다.",
       "invalidName": "이름에 '/' 또는 '\\' 문자를 포함할 수 없습니다.",
-      "offlineBanner": "이 기기는 현재 오프라인 상태입니다. 기기가 다시 온라인이 될 때까지 캐시된 파일 인덱스가 읽기 전용 모드로 표시됩니다.",
+      "offlineBanner": "이 기기는 현재 오프라인 상태입니다. 캐시된 파일 인덱스를 표시하고 있으며, 쓰기 가능한 폴더에서 새 폴더 만들기, 이름 변경 및 삭제 작업은 안전하게 대기열에 저장되어 기기가 다시 연결될 때 자동으로 적용됩니다. 업로드와 다운로드는 기기가 온라인일 때만 가능합니다.",
       "disabledOffline": "기기가 오프라인 상태여서 이 작업을 수행할 수 없습니다.",
       "disabledReadOnly": "이 폴더는 읽기 전용입니다.",
       "emptyFolder": "이 폴더는 비어 있습니다",
@@ -991,6 +991,34 @@
       "emptyEntriesDesc": "검색어나 기기 필터를 초기화하거나 위 업로드 바에서 분산 풀에 새 파일을 업로드해 보세요.",
       "demoUploadNotice": "데모 계정에서는 분산 기기 풀에 파일 업로드 및 삭제가 비활성화되어 있습니다.",
       "itemCount": "{{count}}개 항목 표시 중"
+    },
+    "operations": {
+      "title": "대기 중 및 최근 작업",
+      "empty": "대기 중이거나 최근 처리된 오프라인 작업이 없습니다.",
+      "pendingBadge": "대기 {{count}}건",
+      "conflictBadge": "충돌 {{count}}건",
+      "expand": "작업 목록 펼치기",
+      "collapse": "작업 목록 접기",
+      "queuedNotice": "기기가 오프라인 상태이므로 작업이 안전하게 대기열에 추가되었습니다. 기기가 다시 연결되면 자동으로 적용됩니다.",
+      "cancelledToast": "대기 중인 작업이 취소되었습니다.",
+      "clearedToast": "작업 기록이 정리되었습니다.",
+      "cancel": "취소",
+      "clear": "정리",
+      "typeMkdir": "폴더 생성",
+      "typeMove": "이동 / 이름 변경",
+      "typeDelete": "삭제",
+      "statusPending": "대기 중",
+      "statusRunning": "적용 중",
+      "statusApplied": "적용됨",
+      "statusConflict": "충돌",
+      "statusCancelled": "취소됨",
+      "statusFailed": "실패",
+      "reasons": {
+        "targetMissingOnDevice": "대상 파일 또는 폴더가 기기에 더 이상 존재하지 않습니다.",
+        "targetModifiedOnDevice": "마지막 동기화 이후 기기에서 대상 항목이 변경되었습니다.",
+        "destinationAlreadyExists": "대상 경로에 동일한 이름의 항목이 이미 존재합니다.",
+        "authorizationRevoked": "이 기기 또는 폴더의 쓰기 권한이 해제되었습니다."
+      }
     },
     "errors": {
       "noWritableDeviceOnline": "현재 쓰기 가능한 온라인 기기 대상이 없습니다.",

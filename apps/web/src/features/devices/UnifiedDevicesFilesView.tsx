@@ -40,6 +40,7 @@ import {
 import { isApiError } from '../../lib/apiClient';
 import { useAuth } from '../../stores/authStore';
 import { DeviceFileBrowserModal } from './DeviceFileBrowserModal';
+import { PendingOperationsPanel } from './PendingOperationsPanel';
 import {
   deleteFromDeviceRoot,
   downloadFromDeviceRoot,
@@ -163,6 +164,7 @@ export function UnifiedDevicesFilesView({
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [browserTarget, setBrowserTarget] =
     useState<BrowserModalTarget | null>(null);
+  const [opsRefreshSignal, setOpsRefreshSignal] = useState<number>(0);
 
   const resolveError = useCallback(
     (error: unknown): string => {
@@ -356,7 +358,7 @@ export function UnifiedDevicesFilesView({
     if (
       isDemo ||
       entry.isReadOnly ||
-      entry.deviceStatus !== DeviceStatus.ONLINE
+      entry.deviceStatus === DeviceStatus.REVOKED
     ) {
       return;
     }
@@ -364,13 +366,18 @@ export function UnifiedDevicesFilesView({
     setDeletingId(entry.entryId);
     setErrorBanner(null);
     try {
-      await deleteFromDeviceRoot(
+      const res = await deleteFromDeviceRoot(
         entry.deviceId,
         entry.rootId,
         entry.relativePath,
       );
       setConfirmDeleteId(null);
-      showToast('success', t('devices.browser.deletedSuccess'));
+      if (res.queued) {
+        showToast('info', t('devices.operations.queuedNotice'));
+        setOpsRefreshSignal((n) => n + 1);
+      } else {
+        showToast('success', t('devices.browser.deletedSuccess'));
+      }
       await loadData(true);
     } catch (error: unknown) {
       const msg = resolveError(error);
@@ -726,6 +733,16 @@ export function UnifiedDevicesFilesView({
             </div>
           )}
 
+          {/* Pending & Recent Offline Operations Queue (non-DEMO users) */}
+          {!isDemo && (
+            <PendingOperationsPanel
+              deviceId={selectedDeviceId || undefined}
+              refreshSignal={opsRefreshSignal}
+              onChanged={() => void loadData(true)}
+              compactEmpty
+            />
+          )}
+
           {/* Filter & Search Row */}
           <AmbientGlowCard glow="blue" glowIntensity="subtle" padding="sm">
             <div className="flex flex-col gap-3">
@@ -894,7 +911,9 @@ export function UnifiedDevicesFilesView({
                         const isOnline =
                           entry.deviceStatus === DeviceStatus.ONLINE;
                         const canDelete =
-                          !isDemo && isOnline && !entry.isReadOnly;
+                          !isDemo &&
+                          !entry.isReadOnly &&
+                          entry.deviceStatus !== DeviceStatus.REVOKED;
                         const isDownloading = downloadingId === entry.entryId;
                         const isDeleting = deletingId === entry.entryId;
                         const isConfirmingDelete =
@@ -1126,8 +1145,10 @@ export function UnifiedDevicesFilesView({
         <DeviceFileBrowserModal
           device={browserTarget.device}
           root={browserTarget.root}
+          onOperationQueued={() => setOpsRefreshSignal((n) => n + 1)}
           onClose={() => {
             setBrowserTarget(null);
+            setOpsRefreshSignal((n) => n + 1);
             void loadData(true);
           }}
         />

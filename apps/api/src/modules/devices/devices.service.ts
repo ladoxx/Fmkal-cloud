@@ -2,15 +2,20 @@ import {
   BadRequestException,
   ConflictException,
   ForbiddenException,
+  HttpException,
   Injectable,
+  Logger,
   NotFoundException,
   ServiceUnavailableException,
   UnauthorizedException,
+  type OnModuleInit,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { createHash, randomBytes } from 'crypto';
 import {
+  DeviceOpStatus,
+  DeviceOpType,
   DeviceStatus,
   DeviceStorageMode,
   UserRole,
@@ -19,6 +24,7 @@ import {
   type DeviceAllowedRootDto,
   type DeviceBrowseResponse,
   type DeviceFileEntryDto,
+  type PendingDeviceOperationDto,
   type PlacementPolicy,
   type StorageDeviceDto,
   type UnifiedDeviceEntryDto,
@@ -69,14 +75,43 @@ type StorageDeviceWithRoots = Prisma.StorageDeviceGetPayload<{
   include: { allowedRoots: true };
 }>;
 
+type PendingOperationWithMeta = Prisma.PendingDeviceOperationGetPayload<{
+  include: {
+    device: { select: { name: true } };
+    root: { select: { label: true } };
+  };
+}>;
+
 @Injectable()
-export class DevicesService {
+export class DevicesService implements OnModuleInit {
+  private readonly logger = new Logger(DevicesService.name);
+  private readonly drainingDevices = new Set<string>();
+  private readonly redrainRequested = new Set<string>();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redisSecurity: RedisSecurityService,
     private readonly configService: ConfigService,
     private readonly agentGateway: AgentGatewayService,
   ) {}
+
+  async onModuleInit(): Promise<void> {
+    // Recover any operations left in RUNNING state if the server crashed/restarted mid-drain
+    await this.prisma.pendingDeviceOperation
+      .updateMany({
+        where: { status: DeviceOpStatus.RUNNING },
+        data: { status: DeviceOpStatus.PENDING },
+      })
+      .catch((err) => {
+        this.logger.warn(
+          `Failed to recover orphaned RUNNING device operations: ${String(err)}`,
+        );
+      });
+
+    this.agentGateway.registerOnAuthenticated((deviceId) => {
+      void this.drainPendingOperations(deviceId);
+    });
+  }
 
   async listDevices(
     currentUser: AuthenticatedUser,
@@ -622,7 +657,12 @@ export class DevicesService {
     deviceId: string,
     rootId: string,
     dto: DeviceMkdirDto,
-  ): Promise<DeviceFileEntryDto> {
+  ): Promise<
+    DeviceFileEntryDto & {
+      queued?: boolean;
+      operation?: PendingDeviceOperationDto;
+    }
+  > {
     this.assertNotDemo(currentUser);
     const { device, root } = await this.findOwnedDeviceAndActiveRoot(
       currentUser.sub,
@@ -635,37 +675,46 @@ export class DevicesService {
       allowEmpty: false,
     });
 
-    await this.agentGateway.requestMkdir(device.id, root.id, normalizedPath);
-
     const segments = normalizedPath.split('/');
     const name = segments[segments.length - 1] ?? normalizedPath;
-    const nowMs = BigInt(Date.now());
 
-    const upserted = await this.prisma.deviceFileEntry.upsert({
-      where: {
-        rootId_relativePath: {
-          rootId: root.id,
-          relativePath: normalizedPath,
-        },
-      },
-      create: {
+    if (!this.agentGateway.isDeviceConnected(device.id)) {
+      const op = await this.queuePendingOperation({
+        ownerId: currentUser.sub,
+        deviceId: device.id,
+        rootId: root.id,
+        opType: DeviceOpType.MKDIR,
+        targetPath: normalizedPath,
+        destinationPath: null,
+      });
+
+      return {
+        id: op.id,
         deviceId: device.id,
         rootId: root.id,
         relativePath: normalizedPath,
         name,
         isDir: true,
-        sizeBytes: 0n,
-        mtimeMs: nowMs,
+        sizeBytes: '0',
+        mtimeMs: String(Date.now()),
         sha256: null,
-      },
-      update: {
-        name,
-        isDir: true,
-        mtimeMs: nowMs,
-      },
-    });
+        updatedAt: op.createdAt,
+        queued: true,
+        operation: op,
+      };
+    }
 
-    return this.toFileEntryDto(upserted);
+    await this.agentGateway.requestMkdir(device.id, root.id, normalizedPath);
+    const upserted = await this.applyMkdirCache(
+      device.id,
+      root.id,
+      normalizedPath,
+    );
+
+    return {
+      ...this.toFileEntryDto(upserted),
+      queued: false,
+    };
   }
 
   async moveInRoot(
@@ -673,7 +722,13 @@ export class DevicesService {
     deviceId: string,
     rootId: string,
     dto: DeviceMoveDto,
-  ): Promise<{ moved: boolean; fromPath: string; toPath: string }> {
+  ): Promise<{
+    moved: boolean;
+    fromPath: string;
+    toPath: string;
+    queued?: boolean;
+    operation?: PendingDeviceOperationDto;
+  }> {
     this.assertNotDemo(currentUser);
     const { device, root } = await this.findOwnedDeviceAndActiveRoot(
       currentUser.sub,
@@ -696,56 +751,46 @@ export class DevicesService {
       });
     }
 
+    if (!this.agentGateway.isDeviceConnected(device.id)) {
+      const existing = await this.prisma.deviceFileEntry.findUnique({
+        where: {
+          rootId_relativePath: {
+            rootId: root.id,
+            relativePath: fromPath,
+          },
+        },
+        select: {
+          mtimeMs: true,
+          sizeBytes: true,
+          sha256: true,
+        },
+      });
+
+      const op = await this.queuePendingOperation({
+        ownerId: currentUser.sub,
+        deviceId: device.id,
+        rootId: root.id,
+        opType: DeviceOpType.MOVE,
+        targetPath: fromPath,
+        destinationPath: toPath,
+        expectedMtimeMs: existing?.mtimeMs ?? null,
+        expectedSizeBytes: existing?.sizeBytes ?? null,
+        expectedSha256: existing?.sha256 ?? null,
+      });
+
+      return {
+        moved: false,
+        fromPath,
+        toPath,
+        queued: true,
+        operation: op,
+      };
+    }
+
     await this.agentGateway.requestMove(device.id, root.id, fromPath, toPath);
+    await this.applyMoveCache(device.id, root.id, fromPath, toPath);
 
-    const toSegments = toPath.split('/');
-    const newName = toSegments[toSegments.length - 1] ?? toPath;
-
-    await this.prisma.$transaction(async (tx) => {
-      const affected = await tx.deviceFileEntry.findMany({
-        where: {
-          deviceId: device.id,
-          rootId: root.id,
-          OR: [
-            { relativePath: fromPath },
-            { relativePath: { startsWith: `${fromPath}/` } },
-          ],
-        },
-      });
-
-      await tx.deviceFileEntry.deleteMany({
-        where: {
-          deviceId: device.id,
-          rootId: root.id,
-          OR: [
-            { relativePath: toPath },
-            { relativePath: { startsWith: `${toPath}/` } },
-          ],
-        },
-      });
-
-      for (const item of affected) {
-        if (item.relativePath === fromPath) {
-          await tx.deviceFileEntry.update({
-            where: { id: item.id },
-            data: {
-              relativePath: toPath,
-              name: newName,
-            },
-          });
-        } else {
-          const suffix = item.relativePath.slice(fromPath.length);
-          await tx.deviceFileEntry.update({
-            where: { id: item.id },
-            data: {
-              relativePath: `${toPath}${suffix}`,
-            },
-          });
-        }
-      }
-    });
-
-    return { moved: true, fromPath, toPath };
+    return { moved: true, fromPath, toPath, queued: false };
   }
 
   async deleteFromRoot(
@@ -753,7 +798,12 @@ export class DevicesService {
     deviceId: string,
     rootId: string,
     rawPath?: string,
-  ): Promise<{ deleted: boolean; path: string }> {
+  ): Promise<{
+    deleted: boolean;
+    path: string;
+    queued?: boolean;
+    operation?: PendingDeviceOperationDto;
+  }> {
     this.assertNotDemo(currentUser);
     const { device, root } = await this.findOwnedDeviceAndActiveRoot(
       currentUser.sub,
@@ -766,20 +816,429 @@ export class DevicesService {
       allowEmpty: false,
     });
 
-    await this.agentGateway.requestDelete(device.id, root.id, normalizedPath);
+    if (!this.agentGateway.isDeviceConnected(device.id)) {
+      const existing = await this.prisma.deviceFileEntry.findUnique({
+        where: {
+          rootId_relativePath: {
+            rootId: root.id,
+            relativePath: normalizedPath,
+          },
+        },
+        select: {
+          mtimeMs: true,
+          sizeBytes: true,
+          sha256: true,
+        },
+      });
 
-    await this.prisma.deviceFileEntry.deleteMany({
-      where: {
+      const op = await this.queuePendingOperation({
+        ownerId: currentUser.sub,
         deviceId: device.id,
         rootId: root.id,
-        OR: [
-          { relativePath: normalizedPath },
-          { relativePath: { startsWith: `${normalizedPath}/` } },
-        ],
+        opType: DeviceOpType.DELETE,
+        targetPath: normalizedPath,
+        destinationPath: null,
+        expectedMtimeMs: existing?.mtimeMs ?? null,
+        expectedSizeBytes: existing?.sizeBytes ?? null,
+        expectedSha256: existing?.sha256 ?? null,
+      });
+
+      return {
+        deleted: false,
+        path: normalizedPath,
+        queued: true,
+        operation: op,
+      };
+    }
+
+    await this.agentGateway.requestDelete(device.id, root.id, normalizedPath);
+    await this.applyDeleteCache(device.id, root.id, normalizedPath);
+
+    return { deleted: true, path: normalizedPath, queued: false };
+  }
+
+  async listOperations(
+    currentUser: AuthenticatedUser,
+    filters?: { deviceId?: string; status?: string },
+  ): Promise<PendingDeviceOperationDto[]> {
+    let statusFilter: DeviceOpStatus | undefined;
+    if (filters?.status !== undefined && filters.status.trim() !== '') {
+      const upper = filters.status.trim().toUpperCase();
+      if (!Object.values(DeviceOpStatus).includes(upper as DeviceOpStatus)) {
+        throw new BadRequestException({
+          code: 'INVALID_OPERATION_STATUS',
+          messageKey: 'errors.invalidInput',
+        });
+      }
+      statusFilter = upper as DeviceOpStatus;
+    }
+
+    const deviceIdFilter = filters?.deviceId?.trim() || undefined;
+
+    const ops = await this.prisma.pendingDeviceOperation.findMany({
+      where: {
+        ownerId: currentUser.sub,
+        ...(deviceIdFilter ? { deviceId: deviceIdFilter } : {}),
+        ...(statusFilter ? { status: statusFilter } : {}),
+      },
+      include: {
+        device: { select: { name: true } },
+        root: { select: { label: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+
+    return ops.map((op) => this.toOperationDto(op));
+  }
+
+  async cancelOperation(
+    currentUser: AuthenticatedUser,
+    opId: string,
+  ): Promise<PendingDeviceOperationDto> {
+    const existing = await this.prisma.pendingDeviceOperation.findFirst({
+      where: { id: opId, ownerId: currentUser.sub },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException({
+        code: 'DEVICE_OP_NOT_FOUND',
+        messageKey: 'devices.errors.opNotFound',
+      });
+    }
+
+    const updated = await this.prisma.pendingDeviceOperation.updateMany({
+      where: {
+        id: opId,
+        ownerId: currentUser.sub,
+        status: DeviceOpStatus.PENDING,
+      },
+      data: {
+        status: DeviceOpStatus.CANCELLED,
       },
     });
 
-    return { deleted: true, path: normalizedPath };
+    if (updated.count === 0) {
+      throw new ConflictException({
+        code: 'DEVICE_OP_NOT_PENDING',
+        messageKey: 'devices.errors.opNotPending',
+      });
+    }
+
+    const refreshed = await this.prisma.pendingDeviceOperation.findUniqueOrThrow(
+      {
+        where: { id: opId },
+        include: {
+          device: { select: { name: true } },
+          root: { select: { label: true } },
+        },
+      },
+    );
+
+    return this.toOperationDto(refreshed);
+  }
+
+  async deleteOperation(
+    currentUser: AuthenticatedUser,
+    opId: string,
+  ): Promise<{ deleted: boolean; opId: string }> {
+    const existing = await this.prisma.pendingDeviceOperation.findFirst({
+      where: { id: opId, ownerId: currentUser.sub },
+      select: { id: true },
+    });
+
+    if (!existing) {
+      throw new NotFoundException({
+        code: 'DEVICE_OP_NOT_FOUND',
+        messageKey: 'devices.errors.opNotFound',
+      });
+    }
+
+    const deleted = await this.prisma.pendingDeviceOperation.deleteMany({
+      where: {
+        id: opId,
+        ownerId: currentUser.sub,
+        status: { not: DeviceOpStatus.RUNNING },
+      },
+    });
+
+    if (deleted.count === 0) {
+      throw new ConflictException({
+        code: 'DEVICE_OP_RUNNING',
+        messageKey: 'devices.errors.opRunning',
+      });
+    }
+
+    return { deleted: true, opId };
+  }
+
+  async drainPendingOperations(deviceId: string): Promise<void> {
+    if (this.drainingDevices.has(deviceId)) {
+      this.redrainRequested.add(deviceId);
+      return;
+    }
+
+    this.drainingDevices.add(deviceId);
+    let stoppedDueToOffline = false;
+    let fetchedFullBatch = false;
+    try {
+      const pendingOps = await this.prisma.pendingDeviceOperation.findMany({
+        where: {
+          deviceId,
+          status: DeviceOpStatus.PENDING,
+        },
+        orderBy: { createdAt: 'asc' },
+        take: 50,
+      });
+
+      if (pendingOps.length === 0) {
+        return;
+      }
+      fetchedFullBatch = pendingOps.length === 50;
+
+      for (const op of pendingOps) {
+        const claimed = await this.prisma.pendingDeviceOperation.updateMany({
+          where: {
+            id: op.id,
+            status: DeviceOpStatus.PENDING,
+          },
+          data: {
+            status: DeviceOpStatus.RUNNING,
+          },
+        });
+
+        if (claimed.count === 0) {
+          continue;
+        }
+
+        const [device, root] = await Promise.all([
+          this.prisma.storageDevice.findUnique({
+            where: { id: deviceId },
+            include: {
+              owner: { select: { id: true, isActive: true } },
+            },
+          }),
+          this.prisma.deviceAllowedRoot.findFirst({
+            where: { id: op.rootId, deviceId },
+          }),
+        ]);
+
+        const authValid = Boolean(
+          device &&
+            device.owner &&
+            device.owner.isActive &&
+            device.ownerId === op.ownerId &&
+            device.revokedAt === null &&
+            device.status !== DeviceStatus.REVOKED &&
+            root &&
+            root.isActive &&
+            !root.isReadOnly,
+        );
+
+        if (!authValid) {
+          await this.prisma.pendingDeviceOperation.update({
+            where: { id: op.id },
+            data: {
+              status: DeviceOpStatus.FAILED,
+              errorMessage: 'AUTHORIZATION_REVOKED',
+              executedAt: new Date(),
+            },
+          });
+          continue;
+        }
+
+        if (
+          device?.status !== DeviceStatus.ONLINE ||
+          !this.agentGateway.isDeviceConnected(deviceId)
+        ) {
+          await this.prisma.pendingDeviceOperation.updateMany({
+            where: { id: op.id, status: DeviceOpStatus.RUNNING },
+            data: { status: DeviceOpStatus.PENDING },
+          });
+          stoppedDueToOffline = true;
+          break;
+        }
+
+        try {
+          if (
+            op.opType === DeviceOpType.MOVE ||
+            op.opType === DeviceOpType.DELETE
+          ) {
+            const targetParent = this.getParentDir(op.targetPath);
+            const parentEntries = await this.agentGateway.requestList(
+              deviceId,
+              op.rootId,
+              targetParent,
+            );
+            const liveEntry = parentEntries.find(
+              (entry) => entry.relativePath === op.targetPath,
+            );
+
+            if (!liveEntry) {
+              await this.prisma.pendingDeviceOperation.update({
+                where: { id: op.id },
+                data: {
+                  status: DeviceOpStatus.CONFLICT,
+                  errorMessage: 'TARGET_MISSING_ON_DEVICE',
+                  executedAt: new Date(),
+                },
+              });
+              continue;
+            }
+
+            if (
+              !liveEntry.isDir &&
+              ((op.expectedSizeBytes !== null &&
+                BigInt(liveEntry.sizeBytes) !== op.expectedSizeBytes) ||
+                (op.expectedMtimeMs !== null &&
+                  BigInt(liveEntry.mtimeMs) !== op.expectedMtimeMs) ||
+                (op.expectedSha256 !== null &&
+                  liveEntry.sha256 !== null &&
+                  liveEntry.sha256 !== op.expectedSha256))
+            ) {
+              await this.prisma.pendingDeviceOperation.update({
+                where: { id: op.id },
+                data: {
+                  status: DeviceOpStatus.CONFLICT,
+                  errorMessage: 'TARGET_MODIFIED_ON_DEVICE',
+                  executedAt: new Date(),
+                },
+              });
+              continue;
+            }
+
+            if (op.opType === DeviceOpType.MOVE) {
+              if (!op.destinationPath) {
+                await this.prisma.pendingDeviceOperation.update({
+                  where: { id: op.id },
+                  data: {
+                    status: DeviceOpStatus.FAILED,
+                    errorMessage: 'INVALID_DESTINATION_PATH',
+                    executedAt: new Date(),
+                  },
+                });
+                continue;
+              }
+
+              const destParent = this.getParentDir(op.destinationPath);
+              const destEntries =
+                destParent === targetParent
+                  ? parentEntries
+                  : await this.agentGateway.requestList(
+                      deviceId,
+                      op.rootId,
+                      destParent,
+                    );
+              const destExists = destEntries.some(
+                (entry) => entry.relativePath === op.destinationPath,
+              );
+
+              if (destExists) {
+                await this.prisma.pendingDeviceOperation.update({
+                  where: { id: op.id },
+                  data: {
+                    status: DeviceOpStatus.CONFLICT,
+                    errorMessage: 'DESTINATION_ALREADY_EXISTS',
+                    executedAt: new Date(),
+                  },
+                });
+                continue;
+              }
+            }
+          }
+
+          if (op.opType === DeviceOpType.MKDIR) {
+            await this.agentGateway.requestMkdir(
+              deviceId,
+              op.rootId,
+              op.targetPath,
+            );
+            await this.applyMkdirCache(deviceId, op.rootId, op.targetPath);
+          } else if (op.opType === DeviceOpType.MOVE) {
+            const destPath = op.destinationPath!;
+            await this.agentGateway.requestMove(
+              deviceId,
+              op.rootId,
+              op.targetPath,
+              destPath,
+            );
+            await this.applyMoveCache(
+              deviceId,
+              op.rootId,
+              op.targetPath,
+              destPath,
+            );
+          } else if (op.opType === DeviceOpType.DELETE) {
+            await this.agentGateway.requestDelete(
+              deviceId,
+              op.rootId,
+              op.targetPath,
+            );
+            await this.applyDeleteCache(deviceId, op.rootId, op.targetPath);
+          }
+
+          await this.prisma.pendingDeviceOperation.update({
+            where: { id: op.id },
+            data: {
+              status: DeviceOpStatus.APPLIED,
+              errorMessage: null,
+              executedAt: new Date(),
+            },
+          });
+
+          await this.prisma.auditLog.create({
+            data: {
+              actorId: op.ownerId,
+              action: 'DEVICE_OP_APPLIED',
+              targetType: 'PendingDeviceOperation',
+              targetId: op.id,
+              metadata: {
+                deviceId,
+                rootId: op.rootId,
+                opType: op.opType,
+                targetPath: op.targetPath,
+                destinationPath: op.destinationPath,
+              },
+            },
+          });
+        } catch (err) {
+          if (
+            this.isDeviceOfflineError(err) ||
+            !this.agentGateway.isDeviceConnected(deviceId)
+          ) {
+            await this.prisma.pendingDeviceOperation.updateMany({
+              where: { id: op.id, status: DeviceOpStatus.RUNNING },
+              data: { status: DeviceOpStatus.PENDING },
+            });
+            stoppedDueToOffline = true;
+            break;
+          }
+
+          const safeMessage = this.extractSafeOperationError(err);
+          await this.prisma.pendingDeviceOperation.update({
+            where: { id: op.id },
+            data: {
+              status: DeviceOpStatus.FAILED,
+              errorMessage: safeMessage,
+              executedAt: new Date(),
+            },
+          });
+        }
+      }
+    } catch (error) {
+      this.logger.warn(
+        `drainPendingOperations failed for device ${deviceId}: ${String(error)}`,
+      );
+    } finally {
+      this.drainingDevices.delete(deviceId);
+      const shouldRedrain =
+        this.redrainRequested.delete(deviceId) ||
+        (fetchedFullBatch && !stoppedDueToOffline);
+      if (shouldRedrain && this.agentGateway.isDeviceConnected(deviceId)) {
+        void this.drainPendingOperations(deviceId);
+      }
+    }
   }
 
   async downloadFromRoot(
@@ -1486,6 +1945,218 @@ export class DevicesService {
       (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
     );
     return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+  }
+
+  private async queuePendingOperation(input: {
+    ownerId: string;
+    deviceId: string;
+    rootId: string;
+    opType: DeviceOpType;
+    targetPath: string;
+    destinationPath: string | null;
+    expectedMtimeMs?: bigint | null;
+    expectedSizeBytes?: bigint | null;
+    expectedSha256?: string | null;
+  }): Promise<PendingDeviceOperationDto> {
+    const op = await this.prisma.pendingDeviceOperation.create({
+      data: {
+        ownerId: input.ownerId,
+        deviceId: input.deviceId,
+        rootId: input.rootId,
+        opType: input.opType,
+        targetPath: input.targetPath,
+        destinationPath: input.destinationPath,
+        expectedMtimeMs: input.expectedMtimeMs ?? null,
+        expectedSizeBytes: input.expectedSizeBytes ?? null,
+        expectedSha256: input.expectedSha256 ?? null,
+        status: DeviceOpStatus.PENDING,
+      },
+      include: {
+        device: { select: { name: true } },
+        root: { select: { label: true } },
+      },
+    });
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorId: input.ownerId,
+        action: 'DEVICE_OP_QUEUED',
+        targetType: 'PendingDeviceOperation',
+        targetId: op.id,
+        metadata: {
+          deviceId: input.deviceId,
+          rootId: input.rootId,
+          opType: input.opType,
+          targetPath: input.targetPath,
+          destinationPath: input.destinationPath,
+        },
+      },
+    });
+
+    return this.toOperationDto(op);
+  }
+
+  private async applyMkdirCache(
+    deviceId: string,
+    rootId: string,
+    normalizedPath: string,
+  ) {
+    const segments = normalizedPath.split('/');
+    const name = segments[segments.length - 1] ?? normalizedPath;
+    const nowMs = BigInt(Date.now());
+
+    return this.prisma.deviceFileEntry.upsert({
+      where: {
+        rootId_relativePath: {
+          rootId,
+          relativePath: normalizedPath,
+        },
+      },
+      create: {
+        deviceId,
+        rootId,
+        relativePath: normalizedPath,
+        name,
+        isDir: true,
+        sizeBytes: 0n,
+        mtimeMs: nowMs,
+        sha256: null,
+      },
+      update: {
+        name,
+        isDir: true,
+        mtimeMs: nowMs,
+      },
+    });
+  }
+
+  private async applyMoveCache(
+    deviceId: string,
+    rootId: string,
+    fromPath: string,
+    toPath: string,
+  ): Promise<void> {
+    const toSegments = toPath.split('/');
+    const newName = toSegments[toSegments.length - 1] ?? toPath;
+
+    await this.prisma.$transaction(async (tx) => {
+      const affected = await tx.deviceFileEntry.findMany({
+        where: {
+          deviceId,
+          rootId,
+          OR: [
+            { relativePath: fromPath },
+            { relativePath: { startsWith: `${fromPath}/` } },
+          ],
+        },
+      });
+
+      await tx.deviceFileEntry.deleteMany({
+        where: {
+          deviceId,
+          rootId,
+          OR: [
+            { relativePath: toPath },
+            { relativePath: { startsWith: `${toPath}/` } },
+          ],
+        },
+      });
+
+      for (const item of affected) {
+        if (item.relativePath === fromPath) {
+          await tx.deviceFileEntry.update({
+            where: { id: item.id },
+            data: {
+              relativePath: toPath,
+              name: newName,
+            },
+          });
+        } else {
+          const suffix = item.relativePath.slice(fromPath.length);
+          await tx.deviceFileEntry.update({
+            where: { id: item.id },
+            data: {
+              relativePath: `${toPath}${suffix}`,
+            },
+          });
+        }
+      }
+    });
+  }
+
+  private async applyDeleteCache(
+    deviceId: string,
+    rootId: string,
+    normalizedPath: string,
+  ): Promise<void> {
+    await this.prisma.deviceFileEntry.deleteMany({
+      where: {
+        deviceId,
+        rootId,
+        OR: [
+          { relativePath: normalizedPath },
+          { relativePath: { startsWith: `${normalizedPath}/` } },
+        ],
+      },
+    });
+  }
+
+  private getParentDir(relativePath: string): string {
+    const lastSlash = relativePath.lastIndexOf('/');
+    return lastSlash === -1 ? '' : relativePath.slice(0, lastSlash);
+  }
+
+  private isDeviceOfflineError(err: unknown): boolean {
+    if (!(err instanceof ServiceUnavailableException)) {
+      return false;
+    }
+    const response = err.getResponse();
+    if (typeof response === 'object' && response !== null) {
+      return (response as { code?: unknown }).code === 'DEVICE_OFFLINE';
+    }
+    return false;
+  }
+
+  private extractSafeOperationError(err: unknown): string {
+    if (err instanceof HttpException) {
+      const response = err.getResponse();
+      if (typeof response === 'object' && response !== null) {
+        const code = (response as { code?: unknown }).code;
+        if (typeof code === 'string' && code.trim()) {
+          return code.trim().slice(0, 200);
+        }
+        const message = (response as { message?: unknown }).message;
+        if (typeof message === 'string' && message.trim()) {
+          return message.trim().slice(0, 200);
+        }
+      }
+      if (typeof response === 'string' && response.trim()) {
+        return response.trim().slice(0, 200);
+      }
+    }
+    if (err instanceof Error && err.message.trim()) {
+      return err.message.trim().slice(0, 200);
+    }
+    return 'OPERATION_FAILED';
+  }
+
+  private toOperationDto(
+    op: PendingOperationWithMeta,
+  ): PendingDeviceOperationDto {
+    return {
+      id: op.id,
+      deviceId: op.deviceId,
+      deviceName: op.device.name,
+      rootId: op.rootId,
+      rootLabel: op.root.label,
+      opType: op.opType as DeviceOpType,
+      targetPath: op.targetPath,
+      destinationPath: op.destinationPath,
+      status: op.status as DeviceOpStatus,
+      errorMessage: op.errorMessage,
+      createdAt: op.createdAt.toISOString(),
+      executedAt: op.executedAt ? op.executedAt.toISOString() : null,
+    };
   }
 
   private toFileEntryDto(entry: {

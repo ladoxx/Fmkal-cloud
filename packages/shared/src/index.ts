@@ -40,6 +40,21 @@ export enum DeviceStorageMode {
   SYNC = 'SYNC',
 }
 
+export enum DeviceOpType {
+  MKDIR = 'MKDIR',
+  MOVE = 'MOVE',
+  DELETE = 'DELETE',
+}
+
+export enum DeviceOpStatus {
+  PENDING = 'PENDING',
+  RUNNING = 'RUNNING',
+  APPLIED = 'APPLIED',
+  CONFLICT = 'CONFLICT',
+  CANCELLED = 'CANCELLED',
+  FAILED = 'FAILED',
+}
+
 export type EmailTemplateKey =
   | 'PASSWORD_RESET'
   | 'LOGIN_ALERT'
@@ -1436,6 +1451,32 @@ export interface UnifiedUploadResponse {
   selectedDeviceName: string;
   selectedRootId: string;
   selectedRootLabel: string;
+}
+
+export interface PendingDeviceOperationDto {
+  id: string;
+  deviceId: string;
+  deviceName: string;
+  rootId: string;
+  rootLabel: string;
+  opType: DeviceOpType;
+  targetPath: string;
+  destinationPath: string | null;
+  status: DeviceOpStatus;
+  errorMessage: string | null;
+  createdAt: string;
+  executedAt: string | null;
+}
+
+export interface DeviceOperationResultDto {
+  queued?: boolean;
+  operation?: PendingDeviceOperationDto;
+  entry?: DeviceFileEntryDto;
+  moved?: boolean;
+  fromPath?: string;
+  toPath?: string;
+  deleted?: boolean;
+  path?: string;
 }
 
 export const DEMO_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB

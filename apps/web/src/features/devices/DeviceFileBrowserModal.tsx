@@ -46,6 +46,7 @@ export interface DeviceFileBrowserModalProps {
   readonly device: StorageDeviceDto;
   readonly root: DeviceAllowedRootDto;
   readonly onClose: () => void;
+  readonly onOperationQueued?: () => void;
 }
 
 interface UploadProgressState {
@@ -121,6 +122,7 @@ export function DeviceFileBrowserModal({
   device,
   root,
   onClose,
+  onOperationQueued,
 }: DeviceFileBrowserModalProps) {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
@@ -239,14 +241,14 @@ export function DeviceFileBrowserModal({
     : device.status === DeviceStatus.ONLINE;
   const effectiveIsReadOnly = browseData ? browseData.isReadOnly : root.isReadOnly;
   const effectiveRootLabel = browseData?.rootLabel || root.label;
-  const canWrite =
-    effectiveIsOnline &&
+  const canMutate =
     !effectiveIsReadOnly &&
     !isDemo &&
     device.status !== DeviceStatus.REVOKED;
+  const canUpload = effectiveIsOnline && canMutate;
 
-  const writeDisabledReason = useMemo((): string | undefined => {
-    if (canWrite) {
+  const uploadDisabledReason = useMemo((): string | undefined => {
+    if (canUpload) {
       return undefined;
     }
     if (isDemo) {
@@ -259,7 +261,20 @@ export function DeviceFileBrowserModal({
       return t('devices.browser.disabledReadOnly');
     }
     return undefined;
-  }, [canWrite, isDemo, effectiveIsOnline, effectiveIsReadOnly, t]);
+  }, [canUpload, isDemo, effectiveIsOnline, effectiveIsReadOnly, t]);
+
+  const mutateDisabledReason = useMemo((): string | undefined => {
+    if (canMutate) {
+      return undefined;
+    }
+    if (isDemo) {
+      return t('devices.demoRestricted');
+    }
+    if (effectiveIsReadOnly) {
+      return t('devices.browser.disabledReadOnly');
+    }
+    return undefined;
+  }, [canMutate, isDemo, effectiveIsReadOnly, t]);
 
   const breadcrumbs = useMemo(() => {
     const normalized = normalizeRelativePath(currentPath);
@@ -319,7 +334,7 @@ export function DeviceFileBrowserModal({
   ): Promise<void> => {
     event.preventDefault();
     const trimmed = newFolderName.trim();
-    if (!trimmed || !canWrite) {
+    if (!trimmed || !canMutate) {
       return;
     }
     if (trimmed.includes('/') || trimmed.includes('\\')) {
@@ -331,10 +346,15 @@ export function DeviceFileBrowserModal({
     setErrorBanner(null);
     try {
       const targetPath = joinRelativePath(currentPath, trimmed);
-      await mkdirInDeviceRoot(device.id, root.id, targetPath);
+      const res = await mkdirInDeviceRoot(device.id, root.id, targetPath);
       setNewFolderName('');
       setNewFolderOpen(false);
-      showToast('success', t('devices.browser.folderCreated'));
+      if (res.queued) {
+        showToast('info', t('devices.operations.queuedNotice'));
+        onOperationQueued?.();
+      } else {
+        showToast('success', t('devices.browser.folderCreated'));
+      }
       await loadDirectory(currentPath, true);
     } catch (error: unknown) {
       const msg = resolveError(error);
@@ -349,7 +369,7 @@ export function DeviceFileBrowserModal({
     event: ChangeEvent<HTMLInputElement>,
   ): Promise<void> => {
     const fileList = event.target.files;
-    if (!fileList || fileList.length === 0 || !canWrite) {
+    if (!fileList || fileList.length === 0 || !canUpload) {
       return;
     }
 
@@ -416,7 +436,7 @@ export function DeviceFileBrowserModal({
   };
 
   const handleStartRename = (entry: DeviceFileEntryDto): void => {
-    if (!canWrite) {
+    if (!canMutate) {
       return;
     }
     setConfirmDeletePath(null);
@@ -434,6 +454,9 @@ export function DeviceFileBrowserModal({
     entry: DeviceFileEntryDto,
   ): Promise<void> => {
     event.preventDefault();
+    if (!canMutate) {
+      return;
+    }
     const trimmed = renameValue.trim();
     if (!trimmed || trimmed === entry.name) {
       handleCancelRename();
@@ -450,10 +473,20 @@ export function DeviceFileBrowserModal({
     setRenamingBusy(true);
     setErrorBanner(null);
     try {
-      await moveInDeviceRoot(device.id, root.id, entry.relativePath, toPath);
+      const res = await moveInDeviceRoot(
+        device.id,
+        root.id,
+        entry.relativePath,
+        toPath,
+      );
       setRenamingPath(null);
       setRenameValue('');
-      showToast('success', t('devices.browser.renamedSuccess'));
+      if (res.queued) {
+        showToast('info', t('devices.operations.queuedNotice'));
+        onOperationQueued?.();
+      } else {
+        showToast('success', t('devices.browser.renamedSuccess'));
+      }
       await loadDirectory(currentPath, true);
     } catch (error: unknown) {
       const msg = resolveError(error);
@@ -467,15 +500,24 @@ export function DeviceFileBrowserModal({
   const handleConfirmDelete = async (
     entry: DeviceFileEntryDto,
   ): Promise<void> => {
-    if (!canWrite) {
+    if (!canMutate) {
       return;
     }
     setDeletingPath(entry.relativePath);
     setErrorBanner(null);
     try {
-      await deleteFromDeviceRoot(device.id, root.id, entry.relativePath);
+      const res = await deleteFromDeviceRoot(
+        device.id,
+        root.id,
+        entry.relativePath,
+      );
       setConfirmDeletePath(null);
-      showToast('success', t('devices.browser.deletedSuccess'));
+      if (res.queued) {
+        showToast('info', t('devices.operations.queuedNotice'));
+        onOperationQueued?.();
+      } else {
+        showToast('success', t('devices.browser.deletedSuccess'));
+      }
       await loadDirectory(currentPath, true);
     } catch (error: unknown) {
       const msg = resolveError(error);
@@ -677,14 +719,14 @@ export function DeviceFileBrowserModal({
                 multiple
                 className="hidden"
                 onChange={(e) => void handleUploadFilesChange(e)}
-                disabled={!canWrite || Boolean(uploadProgress)}
+                disabled={!canUpload || Boolean(uploadProgress)}
               />
 
               <GlassButton
                 variant="primary"
                 size="sm"
-                disabled={!canWrite || Boolean(uploadProgress)}
-                title={writeDisabledReason}
+                disabled={!canUpload || Boolean(uploadProgress)}
+                title={uploadDisabledReason}
                 onClick={() => fileInputRef.current?.click()}
                 leftIcon={<Upload size={14} aria-hidden="true" />}
               >
@@ -694,8 +736,8 @@ export function DeviceFileBrowserModal({
               <GlassButton
                 variant="glass"
                 size="sm"
-                disabled={!canWrite || Boolean(uploadProgress)}
-                title={writeDisabledReason}
+                disabled={!canMutate || Boolean(uploadProgress)}
+                title={mutateDisabledReason}
                 onClick={() => {
                   setNewFolderOpen((prev) => !prev);
                   setNewFolderName('');
@@ -716,7 +758,7 @@ export function DeviceFileBrowserModal({
           </div>
 
           {/* Inline New Folder Form */}
-          {newFolderOpen && canWrite && (
+          {newFolderOpen && canMutate && (
             <form
               onSubmit={(e) => void handleCreateFolder(e)}
               className="flex flex-wrap items-center gap-2 pt-1"
@@ -842,7 +884,7 @@ export function DeviceFileBrowserModal({
                   {t('devices.browser.emptyFolder')}
                 </p>
                 <p className="text-xs text-[var(--fmkal-text-muted)] mt-1">
-                  {canWrite
+                  {canMutate
                     ? t('devices.browser.emptyFolderHint')
                     : t('devices.browser.emptyFolderReadOnlyHint')}
                 </p>
@@ -1041,7 +1083,7 @@ export function DeviceFileBrowserModal({
                                   </button>
                                 )}
 
-                                {canWrite && (
+                                {canMutate && (
                                   <>
                                     <button
                                       type="button"

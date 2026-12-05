@@ -6,6 +6,8 @@ import type {
   DeviceFileEntryDto,
   DeviceMkdirRequest,
   DeviceMoveRequest,
+  DeviceOpStatus,
+  PendingDeviceOperationDto,
   PlacementPolicy,
   StorageDeviceDto,
   UnifiedFilesResponse,
@@ -30,6 +32,23 @@ export interface DeleteDeviceResponse {
 export interface DeleteDeviceItemResponse {
   readonly deleted: boolean;
   readonly path: string;
+  readonly queued?: boolean;
+  readonly operation?: PendingDeviceOperationDto;
+}
+
+export type MkdirDeviceItemResponse = DeviceFileEntryDto & {
+  readonly queued?: boolean;
+  readonly operation?: PendingDeviceOperationDto;
+};
+
+export interface ListDeviceOperationsParams {
+  readonly deviceId?: string;
+  readonly status?: DeviceOpStatus;
+}
+
+export interface DeleteDeviceOperationResponse {
+  readonly deleted: boolean;
+  readonly opId: string;
 }
 
 export function listDevices(): Promise<StorageDeviceDto[]> {
@@ -158,9 +177,9 @@ export function mkdirInDeviceRoot(
   deviceId: string,
   rootId: string,
   path: string,
-): Promise<DeviceFileEntryDto> {
+): Promise<MkdirDeviceItemResponse> {
   const body: DeviceMkdirRequest = { path };
-  return apiRequest<DeviceFileEntryDto>(
+  return apiRequest<MkdirDeviceItemResponse>(
     `${buildRootBasePath(deviceId, rootId)}/mkdir`,
     {
       method: 'POST',
@@ -173,6 +192,8 @@ export interface MoveDeviceItemResponse {
   readonly moved: boolean;
   readonly fromPath: string;
   readonly toPath: string;
+  readonly queued?: boolean;
+  readonly operation?: PendingDeviceOperationDto;
 }
 
 export function moveInDeviceRoot(
@@ -198,6 +219,44 @@ export function deleteFromDeviceRoot(
 ): Promise<DeleteDeviceItemResponse> {
   return apiRequest<DeleteDeviceItemResponse>(
     `${buildRootBasePath(deviceId, rootId)}/item?path=${encodeURIComponent(path)}`,
+    {
+      method: 'DELETE',
+    },
+  );
+}
+
+export function listDeviceOperations(
+  params?: ListDeviceOperationsParams,
+): Promise<PendingDeviceOperationDto[]> {
+  const query = new URLSearchParams();
+  if (params?.deviceId) {
+    query.set('deviceId', params.deviceId);
+  }
+  if (params?.status) {
+    query.set('status', params.status);
+  }
+  const qs = query.toString();
+  return apiRequest<PendingDeviceOperationDto[]>(
+    `/devices/operations${qs ? `?${qs}` : ''}`,
+  );
+}
+
+export function cancelDeviceOperation(
+  opId: string,
+): Promise<PendingDeviceOperationDto> {
+  return apiRequest<PendingDeviceOperationDto>(
+    `/devices/operations/${encodeURIComponent(opId)}/cancel`,
+    {
+      method: 'POST',
+    },
+  );
+}
+
+export function deleteDeviceOperation(
+  opId: string,
+): Promise<DeleteDeviceOperationResponse> {
+  return apiRequest<DeleteDeviceOperationResponse>(
+    `/devices/operations/${encodeURIComponent(opId)}`,
     {
       method: 'DELETE',
     },

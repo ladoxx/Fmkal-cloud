@@ -56,6 +56,21 @@ enum DeviceStorageMode {
   SYNC
 }
 
+enum DeviceOpType {
+  MKDIR
+  MOVE
+  DELETE
+}
+
+enum DeviceOpStatus {
+  PENDING
+  RUNNING
+  APPLIED
+  CONFLICT
+  CANCELLED
+  FAILED
+}
+
 enum ContactStatus {
   PENDING
   ACCEPTED
@@ -120,6 +135,7 @@ model User {
   ocrEntries         FileOcrIndex[]
   auditLogs          AuditLog[]
   storageDevices     StorageDevice[]
+  pendingDeviceOperations PendingDeviceOperation[]
 
   @@index([role])
   @@index([isActive])
@@ -937,6 +953,7 @@ model StorageDevice {
   owner        User                @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   allowedRoots DeviceAllowedRoot[]
   fileEntries  DeviceFileEntry[]
+  pendingDeviceOperations PendingDeviceOperation[]
 
   @@index([ownerId, status])
   @@index([ownerId, createdAt])
@@ -956,6 +973,7 @@ model DeviceAllowedRoot {
 
   device      StorageDevice     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   fileEntries DeviceFileEntry[]
+  pendingDeviceOperations PendingDeviceOperation[]
 
   @@unique([deviceId, localPath])
   @@index([deviceId, isActive])
@@ -980,4 +998,30 @@ model DeviceFileEntry {
   @@unique([rootId, relativePath])
   @@index([deviceId, rootId])
   @@map("device_file_entries")
+}
+
+model PendingDeviceOperation {
+  id                String         @id @default(uuid())
+  ownerId           String         @map("owner_id")
+  deviceId          String         @map("device_id")
+  rootId            String         @map("root_id")
+  opType            DeviceOpType   @map("op_type")
+  targetPath        String         @map("target_path")
+  destinationPath   String?        @map("destination_path")
+  expectedMtimeMs   BigInt?        @map("expected_mtime_ms")
+  expectedSizeBytes BigInt?        @map("expected_size_bytes")
+  expectedSha256    String?        @map("expected_sha256")
+  status            DeviceOpStatus @default(PENDING)
+  errorMessage      String?        @map("error_message")
+  createdAt         DateTime       @default(now()) @map("created_at")
+  executedAt        DateTime?      @map("executed_at")
+  updatedAt         DateTime       @updatedAt @map("updated_at")
+
+  owner  User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  device StorageDevice     @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  root   DeviceAllowedRoot @relation(fields: [rootId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, status, createdAt])
+  @@index([deviceId, status, createdAt])
+  @@map("pending_device_operations")
 }

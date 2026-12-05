@@ -944,7 +944,7 @@
       "renamedSuccess": "Öğe yeniden adlandırıldı.",
       "deletedSuccess": "Öğe silindi.",
       "invalidName": "Ad '/' veya '\\' karakteri içeremez.",
-      "offlineBanner": "Bu cihaz şu anda çevrimdışı. Cihaz tekrar çevrimiçi olana kadar önbellekteki dosya dizini salt okunur modda gösterilmektedir.",
+      "offlineBanner": "Bu cihaz şu anda çevrimdışı. Önbellekteki dosya dizini gösteriliyor; yazılabilir klasörlerde yeni klasör oluşturma, yeniden adlandırma ve silme işlemleri güvenle kuyruğa alınır ve cihaz tekrar çevrimiçi olduğunda otomatik uygulanır. Yükleme ve indirme için cihazın çevrimiçi olması gerekir.",
       "disabledOffline": "Cihaz çevrimdışı olduğu için bu işlem kullanılamıyor.",
       "disabledReadOnly": "Bu klasör salt okunur modda.",
       "emptyFolder": "Bu klasör boş",
@@ -991,6 +991,34 @@
       "emptyEntriesDesc": "Arama veya cihaz filtrelerini temizleyebilir ya da yukarıdaki yükleme çubuğundan havuza yeni dosya yükleyebilirsiniz.",
       "demoUploadNotice": "Demo hesaplarda dağıtık cihaz havuzuna dosya yükleme ve silme işlemleri devre dışıdır.",
       "itemCount": "{{count}} öğe listeleniyor"
+    },
+    "operations": {
+      "title": "Bekleyen & Son İşlemler",
+      "empty": "Kuyrukta veya yakın zamanda tamamlanmış çevrimdışı işlem yok.",
+      "pendingBadge": "{{count}} bekliyor",
+      "conflictBadge": "{{count}} çakışma",
+      "expand": "İşlem listesini genişlet",
+      "collapse": "İşlem listesini daralt",
+      "queuedNotice": "Cihaz çevrimdışı olduğu için işlem güvenle kuyruğa alındı. Cihaz tekrar bağlandığında otomatik uygulanacaktır.",
+      "cancelledToast": "Bekleyen işlem iptal edildi.",
+      "clearedToast": "İşlem kaydı temizlendi.",
+      "cancel": "İptal Et",
+      "clear": "Temizle",
+      "typeMkdir": "Klasör Oluştur",
+      "typeMove": "Taşı / Yeniden Adlandır",
+      "typeDelete": "Sil",
+      "statusPending": "Bekliyor",
+      "statusRunning": "Uygulanıyor",
+      "statusApplied": "Uygulandı",
+      "statusConflict": "Çakışma",
+      "statusCancelled": "İptal Edildi",
+      "statusFailed": "Başarısız",
+      "reasons": {
+        "targetMissingOnDevice": "Hedef dosya veya klasör cihazda artık bulunmuyor.",
+        "targetModifiedOnDevice": "Hedef öğe cihazda son senkronizasyondan sonra değiştirilmiş.",
+        "destinationAlreadyExists": "Hedef yolda aynı ada sahip bir öğe zaten mevcut.",
+        "authorizationRevoked": "Cihaz veya klasör yazma yetkisi iptal edilmiş."
+      }
     },
     "errors": {
       "noWritableDeviceOnline": "Şu anda yazılabilir çevrimiçi bir cihaz hedefi bulunmuyor.",

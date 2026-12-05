@@ -944,7 +944,7 @@
       "renamedSuccess": "Item renamed.",
       "deletedSuccess": "Item deleted.",
       "invalidName": "Name cannot contain '/' or '\\'.",
-      "offlineBanner": "This device is currently offline. Showing the cached file index in read-only mode until the device comes back online.",
+      "offlineBanner": "This device is currently offline. Showing the cached file index; creating folders, renaming, or deleting items in writable folders will be safely queued and applied automatically when the device reconnects. Upload and download require the device to be online.",
       "disabledOffline": "Unavailable while the device is offline.",
       "disabledReadOnly": "This folder is read-only.",
       "emptyFolder": "This folder is empty",
@@ -991,6 +991,34 @@
       "emptyEntriesDesc": "Try clearing your search or device filters, or upload new files to the distributed pool above.",
       "demoUploadNotice": "Uploading and deleting files in the distributed device pool are disabled for demo accounts.",
       "itemCount": "Showing {{count}} item(s)"
+    },
+    "operations": {
+      "title": "Pending & Recent Operations",
+      "empty": "No queued or recent offline operations.",
+      "pendingBadge": "{{count}} pending",
+      "conflictBadge": "{{count}} conflict",
+      "expand": "Expand operations list",
+      "collapse": "Collapse operations list",
+      "queuedNotice": "Device is offline — operation has been safely queued and will be applied automatically when it reconnects.",
+      "cancelledToast": "Pending operation cancelled.",
+      "clearedToast": "Operation entry cleared.",
+      "cancel": "Cancel",
+      "clear": "Clear",
+      "typeMkdir": "Create Folder",
+      "typeMove": "Move / Rename",
+      "typeDelete": "Delete",
+      "statusPending": "Pending",
+      "statusRunning": "Running",
+      "statusApplied": "Applied",
+      "statusConflict": "Conflict",
+      "statusCancelled": "Cancelled",
+      "statusFailed": "Failed",
+      "reasons": {
+        "targetMissingOnDevice": "The target file or folder no longer exists on the device.",
+        "targetModifiedOnDevice": "The target item was modified on the device since the last sync.",
+        "destinationAlreadyExists": "An item with the same name already exists at the destination path.",
+        "authorizationRevoked": "Write permission for this device or folder has been revoked."
+      }
     },
     "errors": {
       "noWritableDeviceOnline": "No writable online device target is currently available.",

@@ -26,6 +26,7 @@ import type {
   CreatePairingCodeResponse,
   DeviceBrowseResponse,
   DeviceFileEntryDto,
+  PendingDeviceOperationDto,
   StorageDeviceDto,
   UnifiedFilesResponse,
   UnifiedUploadResponse,
@@ -152,6 +153,53 @@ export class DevicesController {
       rootId: body?.rootId ?? queryRootId,
       path: body?.path ?? queryPath,
     });
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Get('operations')
+  @UseGuards(JwtAuthGuard)
+  async listOperations(
+    @CurrentUser() user: AuthenticatedUser,
+    @Query('deviceId') deviceId?: string,
+    @Query('status') status?: string,
+  ): Promise<ApiResponse<PendingDeviceOperationDto[]>> {
+    const data = await this.devicesService.listOperations(user, {
+      deviceId,
+      status,
+    });
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('operations/:opId/cancel')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async cancelOperation(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('opId', new ParseUUIDPipe()) opId: string,
+  ): Promise<ApiResponse<PendingDeviceOperationDto>> {
+    const data = await this.devicesService.cancelOperation(user, opId);
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Delete('operations/:opId')
+  @UseGuards(JwtAuthGuard)
+  async deleteOperation(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('opId', new ParseUUIDPipe()) opId: string,
+  ): Promise<ApiResponse<{ deleted: boolean; opId: string }>> {
+    const data = await this.devicesService.deleteOperation(user, opId);
     return {
       success: true,
       data,
@@ -317,7 +365,14 @@ export class DevicesController {
     @Param('id', new ParseUUIDPipe()) deviceId: string,
     @Param('rootId', new ParseUUIDPipe()) rootId: string,
     @Body() dto: DeviceMkdirDto,
-  ): Promise<ApiResponse<DeviceFileEntryDto>> {
+  ): Promise<
+    ApiResponse<
+      DeviceFileEntryDto & {
+        queued?: boolean;
+        operation?: PendingDeviceOperationDto;
+      }
+    >
+  > {
     const data = await this.devicesService.mkdirInRoot(
       user,
       deviceId,
@@ -339,7 +394,15 @@ export class DevicesController {
     @Param('id', new ParseUUIDPipe()) deviceId: string,
     @Param('rootId', new ParseUUIDPipe()) rootId: string,
     @Body() dto: DeviceMoveDto,
-  ): Promise<ApiResponse<{ moved: boolean; fromPath: string; toPath: string }>> {
+  ): Promise<
+    ApiResponse<{
+      moved: boolean;
+      fromPath: string;
+      toPath: string;
+      queued?: boolean;
+      operation?: PendingDeviceOperationDto;
+    }>
+  > {
     const data = await this.devicesService.moveInRoot(
       user,
       deviceId,
@@ -360,7 +423,14 @@ export class DevicesController {
     @Param('id', new ParseUUIDPipe()) deviceId: string,
     @Param('rootId', new ParseUUIDPipe()) rootId: string,
     @Query('path') path?: string,
-  ): Promise<ApiResponse<{ deleted: boolean; path: string }>> {
+  ): Promise<
+    ApiResponse<{
+      deleted: boolean;
+      path: string;
+      queued?: boolean;
+      operation?: PendingDeviceOperationDto;
+    }>
+  > {
     const data = await this.devicesService.deleteFromRoot(
       user,
       deviceId,
