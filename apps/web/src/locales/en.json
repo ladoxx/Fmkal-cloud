@@ -233,6 +233,8 @@
   },
   "common": {
     "close": "Close",
+    "copy": "Copy",
+    "copied": "Copied",
     "cancel": "Cancel",
     "save": "Save",
     "confirm": "Confirm",
@@ -531,6 +533,52 @@
     "versionSynced": "Up to Date & Synced",
     "versionMismatch": "Version Mismatch (Refresh / Redeploy)",
     "versionRefresh": "Refresh version status",
+    "overviewTab": "Overview",
+    "overview": {
+      "pendingUpgradesShort": "{{count}} pending upgrade requests",
+      "usersAndSessions": "Users & Sessions",
+      "activeSessionsCount": "{{count}} active sessions",
+      "onlineDevices": "Online v2 Devices",
+      "syncGroupsCount": "{{count}} sync groups",
+      "systemHealth": "System & Version",
+      "quickActions": "Super Admin Quick Actions",
+      "viewAll": "View All",
+      "recentAudit": "Recent Audit Events"
+    },
+    "usersFilter": {
+      "searchPlaceholder": "Search username, name, or email...",
+      "allRoles": "All Roles",
+      "allPlans": "All Plans",
+      "allStatuses": "All Statuses"
+    },
+    "auditSearchPlaceholder": "Search action, actor, or IP...",
+    "announcement": {
+      "enableLabel": "Publish Global System Announcement Banner",
+      "levelInfo": "Info (Blue)",
+      "levelWarning": "Warning (Amber)",
+      "levelDanger": "Critical / Maintenance (Red)",
+      "textLabel": "Announcement Message",
+      "textPlaceholder": "e.g. Scheduled 10-minute maintenance tonight at 02:00.",
+      "manageButton": "Announcement"
+    },
+    "support": {
+      "reset2fa": "Reset user's 2FA authentication",
+      "resetPassword": "Generate temporary password & revoke sessions",
+      "tempPwShort": "Reset PW",
+      "revokeSessions": "Revoke all active sessions for this user",
+      "kickShort": "Kick",
+      "revokeAllOthers": "Revoke All Other Sessions",
+      "twoFaResetDone": "2FA has been reset for @{{username}}.",
+      "userSessionsRevoked": "Revoked {{count}} session(s) for @{{username}}.",
+      "allOtherSessionsRevoked": "Revoked {{count}} session(s) belonging to other users.",
+      "backupCenterTitle": "Database Backup Center",
+      "runBackupNow": "Run Backup Now",
+      "backupTriggered": "Database backup completed.",
+      "noBackupsYet": "No backups recorded yet.",
+      "settingsSaved": "System settings and announcement saved.",
+      "tempPwModalTitle": "Temporary Password Generated",
+      "tempPwModalDesc": "This password is shown only once. Existing user sessions were revoked; ask the user to change their password after signing in."
+    },
     "usersTab": "Users",
     "billingTab": "Subscriptions & MRR",
     "billing": {
@@ -544,7 +592,9 @@
       "currentToRequested": "Current → Requested",
       "requestedAt": "Requested At",
       "approve": "Approve",
-      "reject": "Reject"
+      "reject": "Reject",
+      "familyGroupsTitle": "Active Family Groups",
+      "noFamilyGroups": "No active Family groups yet."
     },
     "groupsTab": "Groups",
     "storageTab": "Storage",

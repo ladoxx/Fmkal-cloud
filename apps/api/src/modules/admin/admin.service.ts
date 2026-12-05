@@ -17,7 +17,9 @@ import {
   UserRole,
   type AdminAuditLogItemDto,
   type AdminBillingOverviewDto,
+  type AdminFamilyGroupDto,
   type AdminGroupDto,
+  type AdminResetPasswordResponse,
   type AdminSessionItemDto,
   type AdminSystemSettingsDto,
   type AdminUserItemDto,
@@ -26,6 +28,7 @@ import {
   type PublicLinkDto,
   type SmtpConfigDto,
   type StoragePoolInfo,
+  type SystemAnnouncementLevel,
 } from '@fmkal/shared';
 import type { User } from '@prisma/client';
 import * as fsp from 'fs/promises';
@@ -875,6 +878,10 @@ export class AdminService {
       hasMasterApprovalPin: Boolean(config?.superAdminApprovalHash),
       centralStorageEnabledForUsers:
         config?.centralStorageEnabledForUsers ?? false,
+      announcementActive: config?.announcementActive ?? false,
+      announcementLevel:
+        (config?.announcementLevel as SystemAnnouncementLevel) ?? 'info',
+      announcementText: config?.announcementText ?? '',
     };
   }
 
@@ -892,6 +899,9 @@ export class AdminService {
         demoResetIntervalMin: dto.demoResetIntervalMin ?? 60,
         centralStorageEnabledForUsers:
           dto.centralStorageEnabledForUsers ?? false,
+        announcementActive: dto.announcementActive ?? false,
+        announcementLevel: dto.announcementLevel ?? 'info',
+        announcementText: dto.announcementText?.trim() ?? null,
       },
       update: {
         ...(dto.siteName !== undefined ? { siteName: dto.siteName.trim() } : {}),
@@ -905,6 +915,15 @@ export class AdminService {
           ? {
               centralStorageEnabledForUsers: dto.centralStorageEnabledForUsers,
             }
+          : {}),
+        ...(dto.announcementActive !== undefined
+          ? { announcementActive: dto.announcementActive }
+          : {}),
+        ...(dto.announcementLevel !== undefined
+          ? { announcementLevel: dto.announcementLevel }
+          : {}),
+        ...(dto.announcementText !== undefined
+          ? { announcementText: dto.announcementText.trim() || null }
           : {}),
       },
     });
@@ -932,6 +951,10 @@ export class AdminService {
         : null,
       hasMasterApprovalPin: Boolean(updated.superAdminApprovalHash),
       centralStorageEnabledForUsers: updated.centralStorageEnabledForUsers,
+      announcementActive: updated.announcementActive,
+      announcementLevel:
+        (updated.announcementLevel as SystemAnnouncementLevel) ?? 'info',
+      announcementText: updated.announcementText ?? '',
     };
   }
 
@@ -1331,18 +1354,41 @@ export class AdminService {
   // ==========================================================================
 
   async getBillingOverview(): Promise<AdminBillingOverviewDto> {
-    const [grouped, familyOwnersCount, pendingRequests] = await Promise.all([
+    const [grouped, familyOwnerRows, pendingRequests] = await Promise.all([
       this.prisma.user.groupBy({
         by: ['subscriptionPlan'],
         where: { role: { not: 'DEMO' }, isActive: true },
         _count: { _all: true },
       }),
-      this.prisma.user.count({
+      this.prisma.user.findMany({
         where: {
           subscriptionPlan: 'FAMILY',
           familyOwnerId: null,
           isActive: true,
         },
+        select: {
+          id: true,
+          username: true,
+          displayName: true,
+          email: true,
+          _count: {
+            select: {
+              storageDevices: { where: { revokedAt: null } },
+            },
+          },
+          familyMembers: {
+            select: {
+              id: true,
+              username: true,
+              _count: {
+                select: {
+                  storageDevices: { where: { revokedAt: null } },
+                },
+              },
+            },
+          },
+        },
+        orderBy: { createdAt: 'asc' },
       }),
       this.prisma.planUpgradeRequest.findMany({
         where: { status: 'PENDING' },
@@ -1354,6 +1400,27 @@ export class AdminService {
         orderBy: { createdAt: 'asc' },
       }),
     ]);
+
+    const familyOwnersCount = familyOwnerRows.length;
+    const familySpec = SUBSCRIPTION_PLANS[SubscriptionPlan.FAMILY];
+
+    const familyGroups: AdminFamilyGroupDto[] = familyOwnerRows.map((owner) => {
+      const membersDevices = owner.familyMembers.reduce(
+        (sum, m) => sum + m._count.storageDevices,
+        0,
+      );
+      return {
+        ownerId: owner.id,
+        ownerUsername: owner.username,
+        ownerDisplayName: owner.displayName,
+        ownerEmail: owner.email,
+        memberCount: 1 + owner.familyMembers.length,
+        maxMembers: familySpec.maxUsers,
+        totalDevicesUsed: owner._count.storageDevices + membersDevices,
+        maxTotalDevices: familySpec.maxTotalDevices,
+        memberUsernames: owner.familyMembers.map((m) => m.username),
+      };
+    });
 
     const countsByPlan: Record<SubscriptionPlan, number> = {
       [SubscriptionPlan.FREE]: 0,
@@ -1394,6 +1461,7 @@ export class AdminService {
         reviewedAt: r.reviewedAt ? r.reviewedAt.toISOString() : null,
         createdAt: r.createdAt.toISOString(),
       })),
+      familyGroups,
     };
   }
 
@@ -1490,6 +1558,166 @@ export class AdminService {
     );
 
     return { rejected: true, id: req.id };
+  }
+
+  // ==========================================================================
+  // SUPER ADMIN USER SUPPORT & EMERGENCY SECURITY
+  // ==========================================================================
+
+  async resetUser2fa(
+    actor: AuthenticatedUser,
+    targetUserId: string,
+    meta: AdminRequestMeta,
+  ): Promise<{ reset: boolean; userId: string }> {
+    const target = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true, username: true, role: true },
+    });
+
+    if (!target) {
+      throw new NotFoundException({
+        code: 'USER_NOT_FOUND',
+        messageKey: 'errors.userNotFound',
+      });
+    }
+
+    if (target.role === UserRole.SUPER_ADMIN) {
+      throw new ForbiddenException({
+        code: 'SUPER_ADMIN_IMMUTABLE',
+        messageKey: 'admin.errors.superAdminImmutable',
+      });
+    }
+
+    await this.prisma.user.update({
+      where: { id: target.id },
+      data: { totpEnabled: false, totpSecretEnc: null },
+    });
+
+    await this.writeAudit(actor, 'ADMIN_USER_2FA_RESET', 'User', target.id, meta, {
+      username: target.username,
+    });
+
+    return { reset: true, userId: target.id };
+  }
+
+  async resetUserPassword(
+    actor: AuthenticatedUser,
+    targetUserId: string,
+    meta: AdminRequestMeta,
+  ): Promise<AdminResetPasswordResponse> {
+    const target = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true, username: true, role: true },
+    });
+
+    if (!target) {
+      throw new NotFoundException({
+        code: 'USER_NOT_FOUND',
+        messageKey: 'errors.userNotFound',
+      });
+    }
+
+    if (target.role === UserRole.SUPER_ADMIN) {
+      throw new ForbiddenException({
+        code: 'SUPER_ADMIN_IMMUTABLE',
+        messageKey: 'admin.errors.superAdminImmutable',
+      });
+    }
+
+    const temporaryPassword = `FMK-${this.crypto.randomToken(7).slice(0, 10)}`;
+    const passwordHash = await this.crypto.hashSecret(temporaryPassword);
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: target.id },
+        data: { passwordHash },
+      });
+
+      await tx.session.updateMany({
+        where: { userId: target.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+    });
+
+    await this.writeAudit(
+      actor,
+      'ADMIN_USER_PASSWORD_RESET',
+      'User',
+      target.id,
+      meta,
+      { username: target.username },
+    );
+
+    return {
+      userId: target.id,
+      username: target.username,
+      temporaryPassword,
+    };
+  }
+
+  async revokeUserSessions(
+    actor: AuthenticatedUser,
+    targetUserId: string,
+    meta: AdminRequestMeta,
+  ): Promise<{ revokedCount: number }> {
+    const target = await this.prisma.user.findUnique({
+      where: { id: targetUserId },
+      select: { id: true, username: true, role: true },
+    });
+
+    if (!target) {
+      throw new NotFoundException({
+        code: 'USER_NOT_FOUND',
+        messageKey: 'errors.userNotFound',
+      });
+    }
+
+    if (target.role === UserRole.SUPER_ADMIN) {
+      throw new ForbiddenException({
+        code: 'SUPER_ADMIN_IMMUTABLE',
+        messageKey: 'admin.errors.superAdminImmutable',
+      });
+    }
+
+    const res = await this.prisma.session.updateMany({
+      where: { userId: target.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+
+    await this.writeAudit(
+      actor,
+      'ADMIN_USER_SESSIONS_REVOKED',
+      'User',
+      target.id,
+      meta,
+      { username: target.username, revokedCount: res.count },
+    );
+
+    return { revokedCount: res.count };
+  }
+
+  async revokeAllOtherSessions(
+    actor: AuthenticatedUser,
+    meta: AdminRequestMeta,
+  ): Promise<{ revokedCount: number }> {
+    const res = await this.prisma.session.updateMany({
+      where: {
+        userId: { not: actor.sub },
+        revokedAt: null,
+      },
+      data: { revokedAt: new Date() },
+    });
+
+    await this.writeAudit(
+      actor,
+      'ADMIN_REVOKE_ALL_OTHER_SESSIONS',
+      'SystemConfig',
+      'default',
+      meta,
+      { revokedCount: res.count },
+    );
+
+    return { revokedCount: res.count };
   }
 
   // ==========================================================================

@@ -4,6 +4,7 @@ import type {
   AdminCreateStoragePoolRequest,
   AdminCreateUserRequest,
   AdminGroupDto,
+  AdminResetPasswordResponse,
   AdminSessionItemDto,
   AdminSystemSettingsDto,
   AdminUpdateUserRequest,
@@ -17,6 +18,7 @@ import type {
   PublicLinkDto,
   SmtpConfigDto,
   StoragePoolInfo,
+  SystemAnnouncementDto,
   SystemHealthStatus,
   TestEmailTemplateRequest,
   UpdateEmailTemplateRequest,
@@ -352,4 +354,47 @@ export async function rejectAdminUpgradeRequest(
     `/admin/billing/upgrade-requests/${encodeURIComponent(requestId)}/reject`,
     { method: 'POST' },
   );
+}
+
+export async function resetAdminUser2fa(
+  userId: string,
+): Promise<{ reset: boolean; userId: string }> {
+  return apiRequest<{ reset: boolean; userId: string }>(
+    `/admin/users/${encodeURIComponent(userId)}/reset-2fa`,
+    { method: 'POST' },
+  );
+}
+
+export async function resetAdminUserPassword(
+  userId: string,
+): Promise<AdminResetPasswordResponse> {
+  return apiRequest<AdminResetPasswordResponse>(
+    `/admin/users/${encodeURIComponent(userId)}/reset-password`,
+    { method: 'POST' },
+  );
+}
+
+export async function revokeAdminUserSessions(
+  userId: string,
+): Promise<{ revokedCount: number }> {
+  return apiRequest<{ revokedCount: number }>(
+    `/admin/users/${encodeURIComponent(userId)}/revoke-sessions`,
+    { method: 'POST' },
+  );
+}
+
+export async function revokeAllOtherAdminSessions(): Promise<{
+  revokedCount: number;
+}> {
+  return apiRequest<{ revokedCount: number }>(
+    '/admin/sessions/revoke-all-others',
+    { method: 'POST' },
+  );
+}
+
+export async function getSystemAnnouncement(): Promise<SystemAnnouncementDto> {
+  return apiRequest<SystemAnnouncementDto>('/health/announcement', {
+    method: 'GET',
+    skipAuthRefresh: true,
+  });
 }

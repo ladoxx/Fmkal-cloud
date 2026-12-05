@@ -3,6 +3,7 @@ import {
   IsBoolean,
   IsEmail,
   IsEnum,
+  IsIn,
   IsInt,
   IsNotEmpty,
   IsOptional,
@@ -223,6 +224,19 @@ export class UpdateSystemSettingsDto implements UpdateSystemSettingsRequest {
   @IsOptional()
   @IsBoolean()
   centralStorageEnabledForUsers?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  announcementActive?: boolean;
+
+  @IsOptional()
+  @IsIn(['info', 'warning', 'danger'])
+  announcementLevel?: 'info' | 'warning' | 'danger';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  announcementText?: string;
 }
 
 export class UpdateMasterApprovalPinDto

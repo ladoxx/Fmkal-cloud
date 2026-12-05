@@ -3,7 +3,12 @@ import * as path from 'node:path';
 import { Controller, Get, OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
-import type { ApiResponse, SystemHealthStatus } from '@fmkal/shared';
+import type {
+  ApiResponse,
+  SystemAnnouncementDto,
+  SystemAnnouncementLevel,
+  SystemHealthStatus,
+} from '@fmkal/shared';
 import { PrismaService } from '../../prisma/prisma.service';
 
 function resolveAppVersion(): string {
@@ -105,6 +110,38 @@ export class HealthController implements OnModuleDestroy {
       },
       timestamp: new Date().toISOString(),
     };
+  }
+
+  @Get('announcement')
+  async getAnnouncement(): Promise<ApiResponse<SystemAnnouncementDto>> {
+    try {
+      const config = await this.prisma.systemConfig.findUnique({
+        where: { id: 'default' },
+        select: {
+          announcementActive: true,
+          announcementLevel: true,
+          announcementText: true,
+        },
+      });
+      return {
+        success: true,
+        data: {
+          active: Boolean(
+            config?.announcementActive && config?.announcementText?.trim(),
+          ),
+          level:
+            (config?.announcementLevel as SystemAnnouncementLevel) ?? 'info',
+          text: config?.announcementText?.trim() ?? '',
+        },
+        timestamp: new Date().toISOString(),
+      };
+    } catch {
+      return {
+        success: true,
+        data: { active: false, level: 'info', text: '' },
+        timestamp: new Date().toISOString(),
+      };
+    }
   }
 
   private async checkRedis(): Promise<boolean> {

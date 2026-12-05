@@ -233,6 +233,8 @@
   },
   "common": {
     "close": "Kapat",
+    "copy": "Kopyala",
+    "copied": "Kopyalandı",
     "cancel": "İptal",
     "save": "Kaydet",
     "confirm": "Onayla",
@@ -531,6 +533,52 @@
     "versionSynced": "Güncel & Eşleşiyor",
     "versionMismatch": "Sürüm Uyumsuz (Yenileyin / Redeploy)",
     "versionRefresh": "Sürüm durumunu yenile",
+    "overviewTab": "Genel Bakış",
+    "overview": {
+      "pendingUpgradesShort": "{{count}} bekleyen yükseltme talebi",
+      "usersAndSessions": "Kullanıcılar & Oturumlar",
+      "activeSessionsCount": "{{count}} aktif oturum",
+      "onlineDevices": "Çevrimiçi v2 Cihazlar",
+      "syncGroupsCount": "{{count}} senkronizasyon grubu",
+      "systemHealth": "Sistem & Sürüm",
+      "quickActions": "Hızlı Süper Admin Aksiyonları",
+      "viewAll": "Tümünü Gör",
+      "recentAudit": "Son Denetim Kayıtları"
+    },
+    "usersFilter": {
+      "searchPlaceholder": "Kullanıcı adı, ad veya e-posta ara...",
+      "allRoles": "Tüm Roller",
+      "allPlans": "Tüm Paketler",
+      "allStatuses": "Tüm Durumlar"
+    },
+    "auditSearchPlaceholder": "İşlem, kullanıcı veya IP ara...",
+    "announcement": {
+      "enableLabel": "Sistem Geneli Duyuru Banner'ını Yayınla",
+      "levelInfo": "Bilgi (Mavi)",
+      "levelWarning": "Uyarı (Sarı)",
+      "levelDanger": "Kritik / Bakım (Kırmızı)",
+      "textLabel": "Duyuru Metni",
+      "textPlaceholder": "ör. Bu gece 02:00'de 10 dakikalık planlı bakım yapılacaktır.",
+      "manageButton": "Duyuru Yayınla"
+    },
+    "support": {
+      "reset2fa": "Kullanıcının 2FA doğrulamasını sıfırla",
+      "resetPassword": "Geçici parola oluştur ve oturumlarını kapat",
+      "tempPwShort": "Parola",
+      "revokeSessions": "Kullanıcının tüm oturumlarını sonlandır",
+      "kickShort": "Oturum Kes",
+      "revokeAllOthers": "Kendim Hariç Tüm Oturumları Kes",
+      "twoFaResetDone": "@{{username}} kullanıcısının 2FA doğrulaması sıfırlandı.",
+      "userSessionsRevoked": "@{{username}} kullanıcısının {{count}} oturumu sonlandırıldı.",
+      "allOtherSessionsRevoked": "Diğer kullanıcılara ait {{count}} oturum sonlandırıldı.",
+      "backupCenterTitle": "Veritabanı Yedekleme Merkezi",
+      "runBackupNow": "Şimdi Yedek Al",
+      "backupTriggered": "Veritabanı yedeği başarıyla alındı.",
+      "noBackupsYet": "Henüz alınmış bir yedek kaydı bulunmuyor.",
+      "settingsSaved": "Sistem ayarları ve duyuru güncellendi.",
+      "tempPwModalTitle": "Geçici Parola Oluşturuldu",
+      "tempPwModalDesc": "Bu parola yalnızca bir kez gösterilir. Kullanıcının mevcut oturumları kapatıldı; giriş yaptıktan sonra parolasını değiştirmesi önerilir."
+    },
     "usersTab": "Kullanıcılar",
     "billingTab": "Abonelikler & Gelir",
     "billing": {
@@ -544,7 +592,9 @@
       "currentToRequested": "Mevcut → Talep",
       "requestedAt": "Talep Tarihi",
       "approve": "Onayla",
-      "reject": "Reddet"
+      "reject": "Reddet",
+      "familyGroupsTitle": "Aktif Aile Grupları (Family)",
+      "noFamilyGroups": "Henüz aktif bir Family grubu bulunmuyor."
     },
     "groupsTab": "Gruplar",
     "storageTab": "Depolama",

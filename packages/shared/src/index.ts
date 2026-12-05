@@ -232,11 +232,38 @@ export interface FamilyPlanOverviewDto {
   readonly incomingInvites: readonly FamilyInviteDto[];
 }
 
+export interface AdminFamilyGroupDto {
+  readonly ownerId: string;
+  readonly ownerUsername: string;
+  readonly ownerDisplayName: string;
+  readonly ownerEmail: string;
+  readonly memberCount: number;
+  readonly maxMembers: number;
+  readonly totalDevicesUsed: number;
+  readonly maxTotalDevices: number;
+  readonly memberUsernames: readonly string[];
+}
+
 export interface AdminBillingOverviewDto {
   readonly countsByPlan: Readonly<Record<SubscriptionPlan, number>>;
   readonly estimatedMonthlyRevenueKrw: number;
   readonly activeFamilyGroupsCount: number;
   readonly pendingUpgradeRequests: readonly PlanUpgradeRequestDto[];
+  readonly familyGroups: readonly AdminFamilyGroupDto[];
+}
+
+export type SystemAnnouncementLevel = 'info' | 'warning' | 'danger';
+
+export interface SystemAnnouncementDto {
+  readonly active: boolean;
+  readonly level: SystemAnnouncementLevel;
+  readonly text: string;
+}
+
+export interface AdminResetPasswordResponse {
+  readonly userId: string;
+  readonly username: string;
+  readonly temporaryPassword: string;
 }
 
 export interface SelectSubscriptionPlanRequest {
@@ -863,6 +890,9 @@ export interface AdminSystemSettingsDto {
   demoLastResetAt: string | null;
   hasMasterApprovalPin: boolean;
   centralStorageEnabledForUsers: boolean;
+  announcementActive: boolean;
+  announcementLevel: SystemAnnouncementLevel;
+  announcementText: string;
 }
 
 export interface UpdateSystemSettingsRequest {
@@ -870,6 +900,9 @@ export interface UpdateSystemSettingsRequest {
   maintenanceMode?: boolean;
   demoResetIntervalMin?: number;
   centralStorageEnabledForUsers?: boolean;
+  announcementActive?: boolean;
+  announcementLevel?: SystemAnnouncementLevel;
+  announcementText?: string;
 }
 
 export interface AdminV2DeviceItemDto {

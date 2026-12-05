@@ -13,6 +13,7 @@ import {
   LayoutGrid,
   Lock,
   LogOut,
+  Megaphone,
   MessageSquare,
   Moon,
   Music,
@@ -24,7 +25,11 @@ import {
   Video,
   X,
 } from 'lucide-react';
-import type { ApiResponse, SystemHealthStatus } from '@fmkal/shared';
+import type {
+  ApiResponse,
+  SystemAnnouncementDto,
+  SystemHealthStatus,
+} from '@fmkal/shared';
 import {
   AmbientGlowCard,
   FloatingGlassDock,
@@ -183,6 +188,31 @@ export function App() {
   const [health, setHealth] = useState<SystemHealthStatus | null>(null);
   const [searchOpen, setSearchOpen] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [announcement, setAnnouncement] = useState<SystemAnnouncementDto | null>(
+    null,
+  );
+  const [announcementDismissed, setAnnouncementDismissed] =
+    useState<boolean>(false);
+
+  useEffect(() => {
+    if (!isAuthenticated) {
+      return;
+    }
+    let cancelled = false;
+    void fetch('/api/v1/health/announcement')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: ApiResponse<SystemAnnouncementDto> | null) => {
+        if (!cancelled && payload?.success && payload.data) {
+          setAnnouncement(payload.data);
+        }
+      })
+      .catch(() => {
+        // ignore announcement fetch errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated]);
 
   const { activeNav, controlHubTab, selectedFolderId } = route;
 
@@ -476,6 +506,41 @@ export function App() {
             </GlassButton>
           </div>
         </header>
+
+        {announcement?.active && announcement.text && !announcementDismissed && (
+          <div
+            role="status"
+            className="mb-4 flex items-center justify-between gap-3 rounded-2xl px-4 py-2.5 text-xs sm:text-sm border backdrop-blur-xl"
+            style={{
+              background:
+                announcement.level === 'danger'
+                  ? 'var(--fmkal-accent-danger-soft)'
+                  : announcement.level === 'warning'
+                    ? 'var(--fmkal-accent-warning-soft)'
+                    : 'var(--fmkal-accent-electric-soft)',
+              borderColor:
+                announcement.level === 'danger'
+                  ? 'var(--fmkal-accent-danger)'
+                  : announcement.level === 'warning'
+                    ? 'var(--fmkal-accent-warning)'
+                    : 'var(--fmkal-cyber-electric)',
+              color: 'var(--fmkal-text-primary)',
+            }}
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Megaphone size={15} className="shrink-0" aria-hidden="true" />
+              <span className="truncate font-medium">{announcement.text}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setAnnouncementDismissed(true)}
+              aria-label={t('common.close')}
+              className="p-1 rounded-lg hover:bg-black/10 cursor-pointer shrink-0"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
 
         <div key={activeNav} className="fmkal-page-enter flex-1 flex flex-col">
         {activeNav === 'files' ? (

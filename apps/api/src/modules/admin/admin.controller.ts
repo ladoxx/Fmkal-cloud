@@ -19,6 +19,7 @@ import {
   type AdminAuditLogItemDto,
   type AdminBillingOverviewDto,
   type AdminGroupDto,
+  type AdminResetPasswordResponse,
   type AdminSessionItemDto,
   type AdminSystemSettingsDto,
   type AdminUserItemDto,
@@ -426,6 +427,86 @@ export class AdminController {
     const data = await this.adminService.rejectUpgradeRequest(
       actor,
       requestId,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  // --- SUPER ADMIN USER SUPPORT & EMERGENCY SECURITY ---
+
+  @Post('users/:id/reset-2fa')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.SUPER_ADMIN)
+  async resetUser2fa(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) userId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ApiResponse<{ reset: boolean; userId: string }>> {
+    const data = await this.adminService.resetUser2fa(
+      actor,
+      userId,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('users/:id/reset-password')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.SUPER_ADMIN)
+  async resetUserPassword(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) userId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ApiResponse<AdminResetPasswordResponse>> {
+    const data = await this.adminService.resetUserPassword(
+      actor,
+      userId,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('users/:id/revoke-sessions')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.SUPER_ADMIN)
+  async revokeUserSessions(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) userId: string,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ApiResponse<{ revokedCount: number }>> {
+    const data = await this.adminService.revokeUserSessions(
+      actor,
+      userId,
+      this.extractMeta(req),
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post('sessions/revoke-all-others')
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.SUPER_ADMIN)
+  async revokeAllOtherSessions(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ApiResponse<{ revokedCount: number }>> {
+    const data = await this.adminService.revokeAllOtherSessions(
+      actor,
       this.extractMeta(req),
     );
     return {

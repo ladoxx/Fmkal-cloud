@@ -6,27 +6,35 @@ import {
   AlertTriangle,
   CheckCircle2,
   Code2,
+  Copy,
   Crown,
+  Database,
+  Download,
   Eye,
   FlaskConical,
   HardDrive,
   KeyRound,
   Laptop,
   Layers,
+  LayoutDashboard,
   Link2,
   Loader2,
   Lock,
+  LogOut,
   Mail,
+  Megaphone,
   Monitor,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Send,
   Settings,
   Share2,
   Shield,
   ShieldCheck,
+  ShieldOff,
   Trash2,
   UserMinus,
   UserPlus,
@@ -44,16 +52,19 @@ import type {
   AdminAuditLogItemDto,
   AdminBillingOverviewDto,
   AdminGroupDto,
+  AdminResetPasswordResponse,
   AdminSessionItemDto,
   AdminSystemSettingsDto,
   AdminUserItemDto,
   AdminV2OverviewDto,
+  BackupJobLogDto,
   DemoStatusDto,
   EmailTemplateDto,
   EmailTemplateKey,
   PublicLinkDto,
   SmtpConfigDto,
   StoragePoolInfo,
+  SystemAnnouncementLevel,
   SystemHealthStatus,
 } from '@fmkal/shared';
 import {
@@ -90,11 +101,15 @@ import {
   provisionDemo,
   rejectAdminUpgradeRequest,
   removeGroupMember,
+  resetAdminUser2fa,
+  resetAdminUserPassword,
   resetDemoNow,
   resetEmailTemplate,
   revokeAdminPublicLink,
   revokeAdminSession,
+  revokeAdminUserSessions,
   revokeAdminV2Device,
+  revokeAllOtherAdminSessions,
   testEmailTemplate,
   updateAdminSettings,
   updateAdminUser,
@@ -102,8 +117,10 @@ import {
   updateMasterApprovalPin,
   updateSmtpConfig,
 } from './adminApi';
+import { listBackups, runBackupNow } from '../system/systemApi';
 
 export type AdminTab =
+  | 'overview'
   | 'users'
   | 'billing'
   | 'groups'
@@ -222,11 +239,33 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
   const [v2Overview, setV2Overview] = useState<AdminV2OverviewDto | null>(null);
   const [billingOverview, setBillingOverview] =
     useState<AdminBillingOverviewDto | null>(null);
+  const [backups, setBackups] = useState<readonly BackupJobLogDto[]>([]);
   const [smtpConfig, setSmtpConfig] = useState<SmtpConfigDto | null>(null);
   const [systemHealth, setSystemHealth] = useState<SystemHealthStatus | null>(
     null,
   );
   const [checkingVersion, setCheckingVersion] = useState<boolean>(false);
+
+  // Users search & filter state
+  const [userSearch, setUserSearch] = useState<string>('');
+  const [userRoleFilter, setUserRoleFilter] = useState<string>('ALL');
+  const [userPlanFilter, setUserPlanFilter] = useState<string>('ALL');
+  const [userStatusFilter, setUserStatusFilter] = useState<string>('ALL');
+
+  // Temporary password reset modal state
+  const [tempPasswordModal, setTempPasswordModal] =
+    useState<AdminResetPasswordResponse | null>(null);
+  const [tempPasswordCopied, setTempPasswordCopied] = useState<boolean>(false);
+  const [actionToast, setActionToast] = useState<string | null>(null);
+
+  // Audit filter state
+  const [auditSearch, setAuditSearch] = useState<string>('');
+
+  // System Announcement form state
+  const [announcementActive, setAnnouncementActive] = useState<boolean>(false);
+  const [announcementLevel, setAnnouncementLevel] =
+    useState<SystemAnnouncementLevel>('info');
+  const [announcementText, setAnnouncementText] = useState<string>('');
 
   const webVersion =
     typeof __FMKAL_APP_VERSION__ === 'string' && __FMKAL_APP_VERSION__.trim()
@@ -379,6 +418,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         settingsData,
         v2OverviewData,
         billingOverviewData,
+        backupsData,
         smtpData,
         templatesData,
       ] = await Promise.all([
@@ -394,6 +434,7 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         isSuperAdmin
           ? getAdminBillingOverview().catch(() => null)
           : Promise.resolve(null),
+        listBackups().catch(() => []),
         isSuperAdmin ? getSmtpConfig() : Promise.resolve(null),
         isSuperAdmin ? getEmailTemplates() : Promise.resolve([]),
       ]);
@@ -408,12 +449,16 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
       setSettings(settingsData);
       setV2Overview(v2OverviewData);
       setBillingOverview(billingOverviewData);
+      setBackups(backupsData);
       setSiteName(settingsData.siteName);
       setMaintenanceMode(settingsData.maintenanceMode);
       setDemoIntervalMin(String(settingsData.demoResetIntervalMin));
       setCentralStorageEnabledForUsers(
         settingsData.centralStorageEnabledForUsers,
       );
+      setAnnouncementActive(settingsData.announcementActive);
+      setAnnouncementLevel(settingsData.announcementLevel);
+      setAnnouncementText(settingsData.announcementText);
 
       if (smtpData) {
         setSmtpConfig(smtpData);
@@ -592,6 +637,126 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
     } finally {
       setBusyId(null);
     }
+  };
+
+  const handleResetUser2fa = async (target: AdminUserItemDto): Promise<void> => {
+    if (!isSuperAdmin) return;
+    setBusyId(`2fa-${target.id}`);
+    setBannerError(null);
+    setActionToast(null);
+    try {
+      await resetAdminUser2fa(target.id);
+      setActionToast(t('admin.support.twoFaResetDone', { username: target.username }));
+      await loadAll();
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleResetUserPassword = async (
+    target: AdminUserItemDto,
+  ): Promise<void> => {
+    if (!isSuperAdmin) return;
+    setBusyId(`pw-${target.id}`);
+    setBannerError(null);
+    setActionToast(null);
+    try {
+      const res = await resetAdminUserPassword(target.id);
+      setTempPasswordCopied(false);
+      setTempPasswordModal(res);
+      await loadAll();
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRevokeUserSessions = async (
+    target: AdminUserItemDto,
+  ): Promise<void> => {
+    if (!isSuperAdmin) return;
+    setBusyId(`usess-${target.id}`);
+    setBannerError(null);
+    setActionToast(null);
+    try {
+      const res = await revokeAdminUserSessions(target.id);
+      setActionToast(
+        t('admin.support.userSessionsRevoked', {
+          username: target.username,
+          count: res.revokedCount,
+        }),
+      );
+      await loadAll();
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRevokeAllOtherSessions = async (): Promise<void> => {
+    if (!isSuperAdmin) return;
+    setBusyId('revoke-all-others');
+    setBannerError(null);
+    setActionToast(null);
+    try {
+      const res = await revokeAllOtherAdminSessions();
+      setActionToast(
+        t('admin.support.allOtherSessionsRevoked', { count: res.revokedCount }),
+      );
+      await loadAll();
+    } catch (error: unknown) {
+      setBannerError(resolveError(error));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleRunBackupNow = (): void => {
+    runAdminMutation(async (pin) => {
+      setBusyId('run-backup');
+      setActionToast(null);
+      try {
+        await runBackupNow(pin);
+        setActionToast(t('admin.support.backupTriggered'));
+        await loadAll();
+      } finally {
+        setBusyId(null);
+      }
+    });
+  };
+
+  const handleExportAuditCsv = (rows: readonly AdminAuditLogItemDto[]): void => {
+    const escapeCell = (val: string): string =>
+      `"${val.replace(/"/g, '""')}"`;
+    const header = ['ID', 'Actor', 'Action', 'MasterPIN', 'IP', 'CreatedAt'];
+    const lines = [
+      header.join(','),
+      ...rows.map((r) =>
+        [
+          r.id,
+          r.actorUsername ?? 'system',
+          r.action,
+          r.approvedByMasterPin ? 'YES' : 'NO',
+          r.ipAddress ?? '',
+          r.createdAt,
+        ]
+          .map(escapeCell)
+          .join(','),
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `fmkal-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const handleDeleteUser = (target: AdminUserItemDto): void => {
@@ -799,11 +964,18 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
             demoResetIntervalMin:
               Number.isFinite(interval) && interval > 0 ? interval : undefined,
             centralStorageEnabledForUsers,
+            announcementActive,
+            announcementLevel,
+            announcementText: announcementText.trim(),
           },
           pin,
         );
         setSettings(updated);
         setCentralStorageEnabledForUsers(updated.centralStorageEnabledForUsers);
+        setAnnouncementActive(updated.announcementActive);
+        setAnnouncementLevel(updated.announcementLevel);
+        setAnnouncementText(updated.announcementText);
+        setActionToast(t('admin.support.settingsSaved'));
       } finally {
         setBusyId(null);
       }
@@ -1047,6 +1219,15 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         >
           {(
             [
+              ...(isSuperAdmin
+                ? [
+                    {
+                      id: 'overview' as const,
+                      label: t('admin.overviewTab'),
+                      icon: <LayoutDashboard size={14} />,
+                    },
+                  ]
+                : []),
               {
                 id: 'users',
                 label: t('admin.usersTab'),
@@ -1131,6 +1312,30 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         </div>
       )}
 
+      {/* Action Success Toast */}
+      {actionToast && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 px-4 py-3 rounded-2xl border border-[var(--fmkal-accent-emerald)] bg-[var(--fmkal-accent-emerald-soft)] text-sm text-[var(--fmkal-text-primary)]"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2
+              size={16}
+              className="text-[var(--fmkal-accent-emerald)] shrink-0"
+              aria-hidden="true"
+            />
+            <span>{actionToast}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionToast(null)}
+            className="text-xs underline cursor-pointer"
+          >
+            {t('common.close')}
+          </button>
+        </div>
+      )}
+
       {loading ? (
         <AmbientGlowCard glow="blue" padding="lg">
           <div className="flex items-center justify-center gap-3 py-12 text-sm text-[var(--fmkal-text-secondary)]">
@@ -1138,6 +1343,219 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
             <span>{t('common.loading')}</span>
           </div>
         </AmbientGlowCard>
+      ) : activeTab === 'overview' && isSuperAdmin ? (
+        /* TAB 0: SUPER ADMIN EXECUTIVE OVERVIEW */
+        <div className="flex flex-col gap-5">
+          {/* Top 4 Executive KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <AmbientGlowCard glow="cyan" padding="md">
+              <div className="text-xs text-[var(--fmkal-text-muted)]">
+                {t('admin.billing.estimatedMrr')}
+              </div>
+              <div className="text-2xl font-bold text-[var(--fmkal-text-primary)] mt-1">
+                ₩
+                {(
+                  billingOverview?.estimatedMonthlyRevenueKrw ?? 0
+                ).toLocaleString('ko-KR')}
+              </div>
+              <div className="text-[11px] text-[var(--fmkal-cyber-electric)] mt-1">
+                {t('admin.overview.pendingUpgradesShort', {
+                  count: billingOverview?.pendingUpgradeRequests.length ?? 0,
+                })}
+              </div>
+            </AmbientGlowCard>
+
+            <AmbientGlowCard glow="purple" padding="md">
+              <div className="text-xs text-[var(--fmkal-text-muted)]">
+                {t('admin.overview.usersAndSessions')}
+              </div>
+              <div className="text-2xl font-bold text-[var(--fmkal-text-primary)] mt-1">
+                {users.length}
+              </div>
+              <div className="text-[11px] text-[var(--fmkal-text-secondary)] mt-1">
+                {t('admin.overview.activeSessionsCount', {
+                  count: sessions.length,
+                })}
+              </div>
+            </AmbientGlowCard>
+
+            <AmbientGlowCard glow="emerald" padding="md">
+              <div className="text-xs text-[var(--fmkal-text-muted)]">
+                {t('admin.overview.onlineDevices')}
+              </div>
+              <div className="text-2xl font-bold text-[var(--fmkal-text-primary)] mt-1">
+                {v2Overview?.devices.filter(
+                  (d) => d.status === DeviceStatus.ONLINE,
+                ).length ?? 0}{' '}
+                / {v2Overview?.devices.length ?? 0}
+              </div>
+              <div className="text-[11px] text-[var(--fmkal-text-secondary)] mt-1">
+                {t('admin.overview.syncGroupsCount', {
+                  count: v2Overview?.syncGroups.length ?? 0,
+                })}
+              </div>
+            </AmbientGlowCard>
+
+            <AmbientGlowCard glow="blue" padding="md">
+              <div className="text-xs text-[var(--fmkal-text-muted)]">
+                {t('admin.overview.systemHealth')}
+              </div>
+              <div className="text-lg font-bold text-[var(--fmkal-accent-emerald)] mt-1 uppercase">
+                {systemHealth?.status ?? 'OK'} • v{webVersion}
+              </div>
+              <div className="text-[11px] text-[var(--fmkal-text-secondary)] mt-1">
+                DB: {systemHealth?.database ?? 'connected'} • Redis:{' '}
+                {systemHealth?.redis ?? 'connected'}
+              </div>
+            </AmbientGlowCard>
+          </div>
+
+          {/* Quick Actions Bar */}
+          <AmbientGlowCard glow="purple" glowIntensity="subtle" padding="md">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="text-sm font-semibold text-[var(--fmkal-text-primary)]">
+                {t('admin.overview.quickActions')}
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <GlassButton
+                  size="sm"
+                  variant="primary"
+                  loading={busyId === 'run-backup'}
+                  leftIcon={<Database size={14} />}
+                  onClick={handleRunBackupNow}
+                >
+                  {t('admin.support.runBackupNow')}
+                </GlassButton>
+                <GlassButton
+                  size="sm"
+                  variant="glass"
+                  leftIcon={<Megaphone size={14} />}
+                  onClick={() => setActiveTab('system')}
+                >
+                  {t('admin.announcement.manageButton')}
+                </GlassButton>
+                <GlassButton
+                  size="sm"
+                  variant="glass"
+                  leftIcon={<Crown size={14} />}
+                  onClick={() => setActiveTab('billing')}
+                >
+                  {t('admin.billingTab')}
+                </GlassButton>
+                <GlassButton
+                  size="sm"
+                  variant="danger"
+                  loading={busyId === 'revoke-all-others'}
+                  leftIcon={<LogOut size={14} />}
+                  onClick={() => void handleRevokeAllOtherSessions()}
+                >
+                  {t('admin.support.revokeAllOthers')}
+                </GlassButton>
+              </div>
+            </div>
+          </AmbientGlowCard>
+
+          {/* Two-column summary: Pending Upgrades + Recent Audit */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <AmbientGlowCard glow="amber" glowIntensity="subtle" padding="md">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)]">
+                  {t('admin.billing.pendingRequestsTitle')} (
+                  {billingOverview?.pendingUpgradeRequests.length ?? 0})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('billing')}
+                  className="text-xs text-[var(--fmkal-cyber-electric)] hover:underline cursor-pointer"
+                >
+                  {t('admin.overview.viewAll')}
+                </button>
+              </div>
+              {!billingOverview ||
+              billingOverview.pendingUpgradeRequests.length === 0 ? (
+                <p className="py-4 text-xs text-[var(--fmkal-text-secondary)]">
+                  {t('admin.billing.noPendingRequests')}
+                </p>
+              ) : (
+                <ul className="divide-y divide-[var(--fmkal-surface-divider)] text-xs">
+                  {billingOverview.pendingUpgradeRequests
+                    .slice(0, 5)
+                    .map((req) => (
+                      <li
+                        key={req.id}
+                        className="py-2.5 flex items-center justify-between gap-2"
+                      >
+                        <div>
+                          <div className="font-medium text-[var(--fmkal-text-primary)]">
+                            @{req.username} ({req.currentPlan} →{' '}
+                            {req.requestedPlan})
+                          </div>
+                          {req.note && (
+                            <div className="text-[var(--fmkal-text-muted)] truncate max-w-[220px]">
+                              {req.note}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <GlassButton
+                            size="sm"
+                            variant="emerald"
+                            loading={busyId === `upgrade-${req.id}`}
+                            onClick={() => void handleApproveUpgrade(req.id)}
+                          >
+                            {t('admin.billing.approve')}
+                          </GlassButton>
+                          <GlassButton
+                            size="sm"
+                            variant="danger"
+                            loading={busyId === `upgrade-${req.id}`}
+                            onClick={() => void handleRejectUpgrade(req.id)}
+                          >
+                            {t('admin.billing.reject')}
+                          </GlassButton>
+                        </div>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </AmbientGlowCard>
+
+            <AmbientGlowCard glow="blue" glowIntensity="subtle" padding="md">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)]">
+                  {t('admin.overview.recentAudit')}
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('audit')}
+                  className="text-xs text-[var(--fmkal-cyber-electric)] hover:underline cursor-pointer"
+                >
+                  {t('admin.overview.viewAll')}
+                </button>
+              </div>
+              <ul className="divide-y divide-[var(--fmkal-surface-divider)] text-xs">
+                {auditLogs.slice(0, 6).map((log) => (
+                  <li
+                    key={log.id}
+                    className="py-2 flex items-center justify-between gap-2"
+                  >
+                    <div className="truncate">
+                      <span className="font-medium text-[var(--fmkal-text-primary)]">
+                        {log.actorUsername ? `@${log.actorUsername}` : 'system'}
+                      </span>{' '}
+                      <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-[var(--fmkal-surface-input)]">
+                        {log.action}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-[var(--fmkal-text-muted)] shrink-0">
+                      {formatDateTime(log.createdAt)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </AmbientGlowCard>
+          </div>
+        </div>
       ) : activeTab === 'users' ? (
         /* TAB 1: USERS */
         <div className="flex flex-col gap-5">
@@ -1245,6 +1663,54 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
             </form>
           </AmbientGlowCard>
 
+          {/* Search & Filter Bar for Users */}
+          <AmbientGlowCard glow="blue" glowIntensity="subtle" padding="sm">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="flex-1 min-w-[200px]">
+                <GlassInput
+                  size="sm"
+                  placeholder={t('admin.usersFilter.searchPlaceholder')}
+                  value={userSearch}
+                  onChange={(e) => setUserSearch(e.target.value)}
+                  leftIcon={<Search size={14} />}
+                />
+              </div>
+              <select
+                value={userRoleFilter}
+                onChange={(e) => setUserRoleFilter(e.target.value)}
+                className="rounded-xl px-3 py-2 text-xs bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] text-[var(--fmkal-text-primary)]"
+              >
+                <option value="ALL">{t('admin.usersFilter.allRoles')}</option>
+                <option value={UserRole.USER}>{UserRole.USER}</option>
+                <option value={UserRole.ADMIN}>{UserRole.ADMIN}</option>
+                <option value={UserRole.SUPER_ADMIN}>
+                  {UserRole.SUPER_ADMIN}
+                </option>
+                <option value={UserRole.DEMO}>{UserRole.DEMO}</option>
+              </select>
+              <select
+                value={userPlanFilter}
+                onChange={(e) => setUserPlanFilter(e.target.value)}
+                className="rounded-xl px-3 py-2 text-xs bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] text-[var(--fmkal-text-primary)]"
+              >
+                <option value="ALL">{t('admin.usersFilter.allPlans')}</option>
+                <option value={SubscriptionPlan.FREE}>Free</option>
+                <option value={SubscriptionPlan.PLUS}>Plus</option>
+                <option value={SubscriptionPlan.PRO}>Pro</option>
+                <option value={SubscriptionPlan.FAMILY}>Family</option>
+              </select>
+              <select
+                value={userStatusFilter}
+                onChange={(e) => setUserStatusFilter(e.target.value)}
+                className="rounded-xl px-3 py-2 text-xs bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] text-[var(--fmkal-text-primary)]"
+              >
+                <option value="ALL">{t('admin.usersFilter.allStatuses')}</option>
+                <option value="ACTIVE">{t('admin.activeStatus')}</option>
+                <option value="DISABLED">{t('admin.disabledStatus')}</option>
+              </select>
+            </div>
+          </AmbientGlowCard>
+
           <AmbientGlowCard glow="purple" glowIntensity="subtle" padding="none">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse text-sm">
@@ -1261,7 +1727,38 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[var(--fmkal-surface-divider)]">
-                  {users.map((item) => {
+                  {users
+                    .filter((item) => {
+                      const q = userSearch.trim().toLowerCase();
+                      if (
+                        q &&
+                        !item.username.toLowerCase().includes(q) &&
+                        !item.email.toLowerCase().includes(q) &&
+                        !item.displayName.toLowerCase().includes(q)
+                      ) {
+                        return false;
+                      }
+                      if (
+                        userRoleFilter !== 'ALL' &&
+                        item.role !== userRoleFilter
+                      ) {
+                        return false;
+                      }
+                      if (
+                        userPlanFilter !== 'ALL' &&
+                        item.subscriptionPlan !== userPlanFilter
+                      ) {
+                        return false;
+                      }
+                      if (userStatusFilter === 'ACTIVE' && !item.isActive) {
+                        return false;
+                      }
+                      if (userStatusFilter === 'DISABLED' && item.isActive) {
+                        return false;
+                      }
+                      return true;
+                    })
+                    .map((item) => {
                     const isRowSuperAdmin = item.role === UserRole.SUPER_ADMIN;
                     const isBusy = busyId === item.id;
                     return (
@@ -1346,6 +1843,46 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                               </span>
                             ) : (
                               <>
+                                {isSuperAdmin && item.totpEnabled && (
+                                  <GlassButton
+                                    variant="glass"
+                                    size="sm"
+                                    loading={busyId === `2fa-${item.id}`}
+                                    title={t('admin.support.reset2fa')}
+                                    onClick={() => void handleResetUser2fa(item)}
+                                    leftIcon={<ShieldOff size={13} />}
+                                  >
+                                    2FA
+                                  </GlassButton>
+                                )}
+                                {isSuperAdmin && (
+                                  <>
+                                    <GlassButton
+                                      variant="glass"
+                                      size="sm"
+                                      loading={busyId === `pw-${item.id}`}
+                                      title={t('admin.support.resetPassword')}
+                                      onClick={() =>
+                                        void handleResetUserPassword(item)
+                                      }
+                                      leftIcon={<KeyRound size={13} />}
+                                    >
+                                      {t('admin.support.tempPwShort')}
+                                    </GlassButton>
+                                    <GlassButton
+                                      variant="glass"
+                                      size="sm"
+                                      loading={busyId === `usess-${item.id}`}
+                                      title={t('admin.support.revokeSessions')}
+                                      onClick={() =>
+                                        void handleRevokeUserSessions(item)
+                                      }
+                                      leftIcon={<LogOut size={13} />}
+                                    >
+                                      {t('admin.support.kickShort')}
+                                    </GlassButton>
+                                  </>
+                                )}
                                 <GlassButton
                                   variant="glass"
                                   size="sm"
@@ -1516,6 +2053,57 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                               {t('admin.billing.reject')}
                             </GlassButton>
                           </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </AmbientGlowCard>
+
+          {/* Active Family Groups Monitoring */}
+          <AmbientGlowCard glow="blue" glowIntensity="subtle" padding="md">
+            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-3">
+              {t('admin.billing.familyGroupsTitle')} (
+              {billingOverview?.familyGroups.length ?? 0})
+            </h2>
+            {!billingOverview || billingOverview.familyGroups.length === 0 ? (
+              <p className="py-4 text-center text-xs text-[var(--fmkal-text-secondary)]">
+                {t('admin.billing.noFamilyGroups')}
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--fmkal-surface-divider)] text-[var(--fmkal-text-muted)]">
+                      <th className="py-2 pr-3">{t('billing.familyOwnerBadge')}</th>
+                      <th className="py-2 px-3">{t('billing.compare.users')}</th>
+                      <th className="py-2 px-3">{t('billing.compare.devices')}</th>
+                      <th className="py-2 pl-3">{t('admin.groupsTab')}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--fmkal-surface-divider)]">
+                    {billingOverview.familyGroups.map((fg) => (
+                      <tr key={fg.ownerId}>
+                        <td className="py-2.5 pr-3">
+                          <div className="font-medium text-[var(--fmkal-text-primary)]">
+                            {fg.ownerDisplayName} (@{fg.ownerUsername})
+                          </div>
+                          <div className="text-[var(--fmkal-text-muted)]">
+                            {fg.ownerEmail}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold">
+                          {fg.memberCount} / {fg.maxMembers}
+                        </td>
+                        <td className="py-2.5 px-3 font-semibold">
+                          {fg.totalDevicesUsed} / {fg.maxTotalDevices}
+                        </td>
+                        <td className="py-2.5 pl-3 text-[var(--fmkal-text-secondary)]">
+                          {fg.memberUsernames.length > 0
+                            ? fg.memberUsernames.map((u) => `@${u}`).join(', ')
+                            : '—'}
                         </td>
                       </tr>
                     ))}
@@ -2010,12 +2598,25 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
         <div className="flex flex-col gap-5">
           {/* Active Sessions */}
           <AmbientGlowCard glow="cyan" glowIntensity="subtle" padding="md">
-            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-3 flex items-center gap-2">
-              <Monitor size={15} aria-hidden="true" />
-              <span>
-                {t('admin.activeSessions')} ({sessions.length})
-              </span>
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] flex items-center gap-2">
+                <Monitor size={15} aria-hidden="true" />
+                <span>
+                  {t('admin.activeSessions')} ({sessions.length})
+                </span>
+              </h2>
+              {isSuperAdmin && (
+                <GlassButton
+                  size="sm"
+                  variant="danger"
+                  loading={busyId === 'revoke-all-others'}
+                  leftIcon={<LogOut size={13} />}
+                  onClick={() => void handleRevokeAllOtherSessions()}
+                >
+                  {t('admin.support.revokeAllOthers')}
+                </GlassButton>
+              )}
+            </div>
             <ul className="divide-y divide-[var(--fmkal-surface-divider)] text-xs">
               {sessions.map((sess) => (
                 <li
@@ -2078,44 +2679,78 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
           </AmbientGlowCard>
 
           {/* Audit Logs */}
-          <AmbientGlowCard glow="purple" glowIntensity="subtle" padding="md">
-            <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] mb-3 flex items-center gap-2">
-              <Activity size={15} aria-hidden="true" />
-              <span>{t('admin.auditLogs')}</span>
-            </h2>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <tbody className="divide-y divide-[var(--fmkal-surface-divider)]">
-                  {auditLogs.map((log) => (
-                    <tr key={log.id}>
-                      <td className="py-2.5 pr-3 font-medium text-[var(--fmkal-text-primary)]">
-                        {log.actorUsername ? `@${log.actorUsername}` : 'system'}
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-mono px-2 py-0.5 rounded bg-[var(--fmkal-surface-input)]">
-                            {log.action}
-                          </span>
-                          {log.approvedByMasterPin && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]">
-                              <ShieldCheck size={11} aria-hidden="true" />
-                              {t('admin.masterPinApproved')}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      <td className="py-2.5 pr-3 font-mono text-[var(--fmkal-text-muted)]">
-                        {log.ipAddress ?? '—'}
-                      </td>
-                      <td className="py-2.5 text-right text-[var(--fmkal-text-secondary)] whitespace-nowrap">
-                        {formatDateTime(log.createdAt)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </AmbientGlowCard>
+          {(() => {
+            const q = auditSearch.trim().toLowerCase();
+            const filteredLogs = q
+              ? auditLogs.filter(
+                  (log) =>
+                    log.action.toLowerCase().includes(q) ||
+                    (log.actorUsername ?? 'system').toLowerCase().includes(q) ||
+                    (log.ipAddress ?? '').toLowerCase().includes(q),
+                )
+              : auditLogs;
+            return (
+              <AmbientGlowCard glow="purple" glowIntensity="subtle" padding="md">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+                  <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] flex items-center gap-2">
+                    <Activity size={15} aria-hidden="true" />
+                    <span>
+                      {t('admin.auditLogs')} ({filteredLogs.length})
+                    </span>
+                  </h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <GlassInput
+                      size="sm"
+                      placeholder={t('admin.auditSearchPlaceholder')}
+                      value={auditSearch}
+                      onChange={(e) => setAuditSearch(e.target.value)}
+                      leftIcon={<Search size={13} />}
+                    />
+                    <GlassButton
+                      size="sm"
+                      variant="glass"
+                      leftIcon={<Download size={13} />}
+                      onClick={() => handleExportAuditCsv(filteredLogs)}
+                    >
+                      CSV
+                    </GlassButton>
+                  </div>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <tbody className="divide-y divide-[var(--fmkal-surface-divider)]">
+                      {filteredLogs.map((log) => (
+                        <tr key={log.id}>
+                          <td className="py-2.5 pr-3 font-medium text-[var(--fmkal-text-primary)]">
+                            {log.actorUsername ? `@${log.actorUsername}` : 'system'}
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-mono px-2 py-0.5 rounded bg-[var(--fmkal-surface-input)]">
+                                {log.action}
+                              </span>
+                              {log.approvedByMasterPin && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]">
+                                  <ShieldCheck size={11} aria-hidden="true" />
+                                  {t('admin.masterPinApproved')}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-[var(--fmkal-text-muted)]">
+                            {log.ipAddress ?? '—'}
+                          </td>
+                          <td className="py-2.5 text-right text-[var(--fmkal-text-secondary)] whitespace-nowrap">
+                            {formatDateTime(log.createdAt)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </AmbientGlowCard>
+            );
+          })()}
         </div>
       ) : activeTab === 'demo' ? (
         /* TAB 5: DEMO SANDBOX */
@@ -2260,6 +2895,48 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
                 />
                 <span>{t('admin.centralStorageEnabledForUsers')}</span>
               </label>
+
+              {/* Global Announcement Banner Settings */}
+              <div className="sm:col-span-2 pt-3 mt-1 border-t border-[var(--fmkal-surface-divider)] flex flex-col gap-3">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="inline-flex items-center gap-2.5 text-xs font-semibold text-[var(--fmkal-text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={announcementActive}
+                      onChange={(e) => setAnnouncementActive(e.target.checked)}
+                      className="h-4 w-4 rounded accent-[var(--fmkal-cyber-electric)]"
+                    />
+                    <Megaphone size={14} className="text-[var(--fmkal-cyber-electric)]" />
+                    <span>{t('admin.announcement.enableLabel')}</span>
+                  </label>
+                  <select
+                    value={announcementLevel}
+                    onChange={(e) =>
+                      setAnnouncementLevel(
+                        e.target.value as SystemAnnouncementLevel,
+                      )
+                    }
+                    className="rounded-lg px-2.5 py-1 text-xs bg-[var(--fmkal-surface-input)] border border-[var(--fmkal-border-glass)] text-[var(--fmkal-text-primary)]"
+                  >
+                    <option value="info">{t('admin.announcement.levelInfo')}</option>
+                    <option value="warning">
+                      {t('admin.announcement.levelWarning')}
+                    </option>
+                    <option value="danger">
+                      {t('admin.announcement.levelDanger')}
+                    </option>
+                  </select>
+                </div>
+                <GlassInput
+                  size="sm"
+                  label={t('admin.announcement.textLabel')}
+                  placeholder={t('admin.announcement.textPlaceholder')}
+                  value={announcementText}
+                  onChange={(e) => setAnnouncementText(e.target.value)}
+                  maxLength={300}
+                />
+              </div>
+
               <div className="sm:col-span-2 flex justify-end">
                 <GlassButton
                   type="submit"
@@ -2276,6 +2953,60 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
               <p className="mt-2 text-[11px] text-[var(--fmkal-text-muted)]">
                 {t('admin.siteName')}: {settings.siteName}
               </p>
+            )}
+          </AmbientGlowCard>
+
+          {/* Database Backup Center */}
+          <AmbientGlowCard glow="emerald" glowIntensity="subtle" padding="md">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+              <h2 className="text-sm font-semibold text-[var(--fmkal-text-primary)] flex items-center gap-2">
+                <Database size={15} className="text-[var(--fmkal-accent-emerald)]" />
+                <span>
+                  {t('admin.support.backupCenterTitle')} ({backups.length})
+                </span>
+              </h2>
+              <GlassButton
+                size="sm"
+                variant="emerald"
+                loading={busyId === 'run-backup'}
+                leftIcon={<Database size={13} />}
+                onClick={handleRunBackupNow}
+              >
+                {t('admin.support.runBackupNow')}
+              </GlassButton>
+            </div>
+            {backups.length === 0 ? (
+              <p className="py-3 text-xs text-[var(--fmkal-text-secondary)]">
+                {t('admin.support.noBackupsYet')}
+              </p>
+            ) : (
+              <ul className="divide-y divide-[var(--fmkal-surface-divider)] text-xs">
+                {backups.slice(0, 6).map((b) => (
+                  <li
+                    key={b.id}
+                    className="py-2 flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-[var(--fmkal-text-primary)]">
+                        {b.targetPath || b.id.slice(0, 8)}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${
+                          b.status === 'SUCCESS'
+                            ? 'bg-[var(--fmkal-accent-emerald-soft)] text-[var(--fmkal-accent-emerald)]'
+                            : 'bg-[var(--fmkal-accent-warning-soft)] text-[var(--fmkal-accent-warning)]'
+                        }`}
+                      >
+                        {b.status}
+                      </span>
+                    </div>
+                    <span className="text-[var(--fmkal-text-muted)]">
+                      {formatBytes(b.dbDumpSizeBytes ?? '0')} •{' '}
+                      {formatDateTime(b.startedAt)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             )}
           </AmbientGlowCard>
 
@@ -2659,6 +3390,58 @@ export function AdminPanelPage({ initialTab = 'users' }: AdminPanelPageProps = {
             </GlassButton>
           </div>
         </form>
+      </CyberGlassModal>
+
+      {/* Temporary Password One-Time Display Modal */}
+      <CyberGlassModal
+        open={tempPasswordModal !== null}
+        onClose={() => setTempPasswordModal(null)}
+        title={t('admin.support.tempPwModalTitle')}
+        subtitle={
+          tempPasswordModal ? `@${tempPasswordModal.username}` : undefined
+        }
+        headerIcon={<KeyRound size={18} />}
+      >
+        {tempPasswordModal && (
+          <div className="flex flex-col gap-4">
+            <p className="text-xs text-[var(--fmkal-text-secondary)]">
+              {t('admin.support.tempPwModalDesc')}
+            </p>
+            <div className="flex items-center justify-between gap-2 rounded-xl px-4 py-3 border border-[var(--fmkal-cyber-electric)]/50 bg-[var(--fmkal-surface-input)]">
+              <code className="text-base font-mono font-bold text-[var(--fmkal-cyber-electric)] select-all">
+                {tempPasswordModal.temporaryPassword}
+              </code>
+              <GlassButton
+                size="sm"
+                variant={tempPasswordCopied ? 'emerald' : 'primary'}
+                leftIcon={
+                  tempPasswordCopied ? (
+                    <CheckCircle2 size={14} />
+                  ) : (
+                    <Copy size={14} />
+                  )
+                }
+                onClick={() => {
+                  void navigator.clipboard.writeText(
+                    tempPasswordModal.temporaryPassword,
+                  );
+                  setTempPasswordCopied(true);
+                }}
+              >
+                {tempPasswordCopied ? t('common.copied') : t('common.copy')}
+              </GlassButton>
+            </div>
+            <div className="flex justify-end">
+              <GlassButton
+                size="sm"
+                variant="glass"
+                onClick={() => setTempPasswordModal(null)}
+              >
+                {t('common.close')}
+              </GlassButton>
+            </div>
+          </div>
+        )}
       </CyberGlassModal>
     </div>
   );

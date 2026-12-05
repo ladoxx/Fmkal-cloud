@@ -233,6 +233,8 @@
   },
   "common": {
     "close": "닫기",
+    "copy": "복사",
+    "copied": "복사됨",
     "cancel": "취소",
     "save": "저장",
     "confirm": "확인",
@@ -531,6 +533,52 @@
     "versionSynced": "최신 및 동기화됨",
     "versionMismatch": "버전 불일치 (새로고침 / 재배포)",
     "versionRefresh": "버전 상태 새로고침",
+    "overviewTab": "대시보드 개요",
+    "overview": {
+      "pendingUpgradesShort": "대기 중인 업그레이드 요청 {{count}}건",
+      "usersAndSessions": "사용자 및 세션",
+      "activeSessionsCount": "활성 세션 {{count}}개",
+      "onlineDevices": "온라인 v2 기기",
+      "syncGroupsCount": "동기화 그룹 {{count}}개",
+      "systemHealth": "시스템 및 버전",
+      "quickActions": "슈퍼 관리자 빠른 작업",
+      "viewAll": "전체 보기",
+      "recentAudit": "최근 감사 로그"
+    },
+    "usersFilter": {
+      "searchPlaceholder": "사용자 이름, 표시 이름 또는 이메일 검색...",
+      "allRoles": "모든 역할",
+      "allPlans": "모든 요금제",
+      "allStatuses": "모든 상태"
+    },
+    "auditSearchPlaceholder": "작업, 사용자 또는 IP 검색...",
+    "announcement": {
+      "enableLabel": "전체 시스템 공지 배너 게시",
+      "levelInfo": "안내 (파란색)",
+      "levelWarning": "주의 (노란색)",
+      "levelDanger": "긴급 / 점검 (빨간색)",
+      "textLabel": "공지 내용",
+      "textPlaceholder": "예: 오늘 새벽 02:00에 10분간 정기 점검이 예정되어 있습니다.",
+      "manageButton": "공지 게시"
+    },
+    "support": {
+      "reset2fa": "사용자의 2FA 인증 초기화",
+      "resetPassword": "임시 비밀번호 발급 및 세션 종료",
+      "tempPwShort": "임시 비번",
+      "revokeSessions": "이 사용자의 모든 세션 종료",
+      "kickShort": "세션 종료",
+      "revokeAllOthers": "나를 제외한 모든 세션 종료",
+      "twoFaResetDone": "@{{username}} 사용자의 2FA가 초기화되었습니다.",
+      "userSessionsRevoked": "@{{username}} 사용자의 세션 {{count}}개가 종료되었습니다.",
+      "allOtherSessionsRevoked": "다른 사용자의 세션 {{count}}개가 종료되었습니다.",
+      "backupCenterTitle": "데이터베이스 백업 센터",
+      "runBackupNow": "지금 백업 실행",
+      "backupTriggered": "데이터베이스 백업이 완료되었습니다.",
+      "noBackupsYet": "아직 기록된 백업이 없습니다.",
+      "settingsSaved": "시스템 설정 및 공지가 저장되었습니다.",
+      "tempPwModalTitle": "임시 비밀번호가 발급되었습니다",
+      "tempPwModalDesc": "이 비밀번호는 한 번만 표시됩니다. 기존 세션은 종료되었으며, 로그인 후 비밀번호 변경을 권장합니다."
+    },
     "usersTab": "사용자",
     "billingTab": "구독 및 매출",
     "billing": {
@@ -544,7 +592,9 @@
       "currentToRequested": "현재 → 요청",
       "requestedAt": "요청 일시",
       "approve": "승인",
-      "reject": "거절"
+      "reject": "거절",
+      "familyGroupsTitle": "활성 가족 그룹 (Family)",
+      "noFamilyGroups": "아직 활성화된 가족 그룹이 없습니다."
     },
     "groupsTab": "그룹",
     "storageTab": "스토리지",

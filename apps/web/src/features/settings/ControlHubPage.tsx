@@ -136,7 +136,11 @@ export function ControlHubPage({
       ) : resolvedTab === 'storage' && isAdmin ? (
         <AdminPanelPage initialTab="storage" />
       ) : resolvedTab === 'admin' && isAdmin ? (
-        <AdminPanelPage initialTab="users" />
+        <AdminPanelPage
+          initialTab={
+            user?.role === UserRole.SUPER_ADMIN ? 'overview' : 'users'
+          }
+        />
       ) : resolvedTab === 'system' && isAdmin ? (
         <SystemMonitorPage />
       ) : (
