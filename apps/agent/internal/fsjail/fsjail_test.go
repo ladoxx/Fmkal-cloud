@@ -1,6 +1,8 @@
 package fsjail
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -167,5 +169,214 @@ func TestScanProducesForwardSlashesAndRespectsMaxEntries(t *testing.T) {
 	}
 	if len(limited) != 2 {
 		t.Fatalf("expected 2 entries with maxEntries=2, got %d", len(limited))
+	}
+}
+
+func TestListDir(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	secretFile := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secretFile, []byte("secret"), 0o600); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+
+	if err := os.MkdirAll(filepath.Join(root, "sub", "deep"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "top.txt"), []byte("abc"), 0o644); err != nil {
+		t.Fatalf("write top.txt: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sub", "child.txt"), []byte("12345"), 0o644); err != nil {
+		t.Fatalf("write child.txt: %v", err)
+	}
+	// Best-effort symlink outside root (may be skipped on restricted Windows accounts).
+	_ = os.Symlink(secretFile, filepath.Join(root, "escape-link.txt"))
+
+	jail, err := New(root)
+	if err != nil {
+		t.Fatalf("New jail: %v", err)
+	}
+
+	rootEntries, err := jail.ListDir("")
+	if err != nil {
+		t.Fatalf("ListDir root: %v", err)
+	}
+	if len(rootEntries) != 2 {
+		t.Fatalf("expected 2 direct children in root (sub, top.txt), got %d: %+v", len(rootEntries), rootEntries)
+	}
+	for _, e := range rootEntries {
+		if e.RelativePath == "escape-link.txt" {
+			t.Fatalf("ListDir leaked outside symlink: %+v", e)
+		}
+	}
+
+	subEntries, err := jail.ListDir("sub")
+	if err != nil {
+		t.Fatalf("ListDir sub: %v", err)
+	}
+	if len(subEntries) != 2 {
+		t.Fatalf("expected 2 direct children in sub (child.txt, deep), got %d: %+v", len(subEntries), subEntries)
+	}
+	foundChild := false
+	for _, e := range subEntries {
+		if e.RelativePath == "sub/child.txt" {
+			foundChild = true
+			if e.IsDir || e.SizeBytes != 5 {
+				t.Errorf("unexpected child.txt metadata: %+v", e)
+			}
+		}
+	}
+	if !foundChild {
+		t.Fatalf("did not find sub/child.txt in %+v", subEntries)
+	}
+
+	if _, err := jail.ListDir("top.txt"); !errors.Is(err, ErrInvalidPath) {
+		t.Errorf("ListDir on file got err=%v, want ErrInvalidPath", err)
+	}
+	if _, err := jail.ListDir("../outside"); err == nil {
+		t.Errorf("ListDir allowed traversal")
+	}
+}
+
+func TestMkdirAllMoveRemove(t *testing.T) {
+	root := t.TempDir()
+	jail, err := New(root)
+	if err != nil {
+		t.Fatalf("New jail: %v", err)
+	}
+
+	// MkdirAll refuses root/empty/traversal.
+	for _, bad := range []string{"", ".", "./", "../escape"} {
+		if err := jail.MkdirAll(bad); err == nil {
+			t.Errorf("MkdirAll(%q) succeeded, expected error", bad)
+		}
+	}
+
+	if err := jail.MkdirAll("projects/2026/alpha"); err != nil {
+		t.Fatalf("MkdirAll valid nested: %v", err)
+	}
+	filePath := filepath.Join(root, "projects", "2026", "alpha", "note.txt")
+	if err := os.WriteFile(filePath, []byte("hello world"), 0o644); err != nil {
+		t.Fatalf("write note.txt: %v", err)
+	}
+
+	// OpenRead succeeds on regular file, rejects directory.
+	f, info, err := jail.OpenRead("projects/2026/alpha/note.txt")
+	if err != nil {
+		t.Fatalf("OpenRead valid file: %v", err)
+	}
+	data, err := io.ReadAll(f)
+	_ = f.Close()
+	if err != nil {
+		t.Fatalf("ReadAll: %v", err)
+	}
+	if string(data) != "hello world" || info.Size() != 11 {
+		t.Fatalf("unexpected OpenRead content=%q size=%d", string(data), info.Size())
+	}
+	if _, _, err := jail.OpenRead("projects/2026/alpha"); !errors.Is(err, ErrInvalidPath) {
+		t.Errorf("OpenRead on directory got err=%v, want ErrInvalidPath", err)
+	}
+
+	// Move file into new nested folder (auto-creating destination parent).
+	if err := jail.Move("projects/2026/alpha/note.txt", "archive/2026/note-moved.txt"); err != nil {
+		t.Fatalf("Move file: %v", err)
+	}
+	if _, err := os.Stat(filePath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected original file to be moved, stat err=%v", err)
+	}
+	movedContent, err := os.ReadFile(filepath.Join(root, "archive", "2026", "note-moved.txt"))
+	if err != nil || string(movedContent) != "hello world" {
+		t.Fatalf("unexpected moved file: content=%q err=%v", string(movedContent), err)
+	}
+
+	// Move refuses root, empty, traversal, and moving directory into itself.
+	if err := jail.Move("", "archive/x"); err == nil {
+		t.Errorf("Move allowed empty source")
+	}
+	if err := jail.Move("archive", ""); err == nil {
+		t.Errorf("Move allowed empty destination")
+	}
+	if err := jail.Move("archive", "../escape"); err == nil {
+		t.Errorf("Move allowed traversal destination")
+	}
+	if err := jail.Move("archive", "archive/sub/nested"); err == nil {
+		t.Errorf("Move allowed moving directory into itself")
+	}
+
+	// Remove strictly refuses deleting jail root.
+	for _, bad := range []string{"", ".", "./", "./.", "../outside"} {
+		if err := jail.Remove(bad); err == nil {
+			t.Errorf("Remove(%q) succeeded, expected error", bad)
+		}
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Fatalf("jail root was damaged: %v", err)
+	}
+
+	// Remove file and directory cleanly.
+	if err := jail.Remove("archive/2026/note-moved.txt"); err != nil {
+		t.Fatalf("Remove file: %v", err)
+	}
+	if err := jail.Remove("projects"); err != nil {
+		t.Fatalf("Remove directory: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "projects")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected projects directory to be removed, err=%v", err)
+	}
+}
+
+func TestCreateTempWriteAndAtomicRename(t *testing.T) {
+	root := t.TempDir()
+	jail, err := New(root)
+	if err != nil {
+		t.Fatalf("New jail: %v", err)
+	}
+
+	tmpPath, finalPath, f, err := jail.CreateTempWrite("uploads/2026/report.txt", "req-123/../../bad")
+	if err != nil {
+		t.Fatalf("CreateTempWrite: %v", err)
+	}
+
+	if filepath.Dir(tmpPath) != filepath.Dir(finalPath) {
+		t.Fatalf("temp file %q is not a sibling of final path %q", tmpPath, finalPath)
+	}
+	if !strings.HasPrefix(filepath.Base(tmpPath), ".fmkal.tmp.") {
+		t.Fatalf("unexpected temp filename: %q", filepath.Base(tmpPath))
+	}
+
+	payload := []byte("atomic upload content")
+	if _, err := f.Write(payload); err != nil {
+		_ = f.Close()
+		t.Fatalf("write temp file: %v", err)
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		t.Fatalf("sync temp file: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close temp file: %v", err)
+	}
+
+	if err := os.Rename(tmpPath, finalPath); err != nil {
+		t.Fatalf("atomic rename: %v", err)
+	}
+
+	got, err := os.ReadFile(finalPath)
+	if err != nil {
+		t.Fatalf("read committed file: %v", err)
+	}
+	if string(got) != string(payload) {
+		t.Fatalf("committed file got %q, want %q", string(got), string(payload))
+	}
+	if _, err := os.Stat(tmpPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected temp file to be gone after rename, stat err=%v", err)
+	}
+
+	// Refuse empty, root, traversal, and existing directory targets.
+	for _, bad := range []string{"", ".", "../escape.txt", "uploads/2026"} {
+		if _, _, badF, err := jail.CreateTempWrite(bad, "req-bad"); err == nil {
+			_ = badF.Close()
+			t.Errorf("CreateTempWrite(%q) succeeded, expected error", bad)
+		}
 	}
 }

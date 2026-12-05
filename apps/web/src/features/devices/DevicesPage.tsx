@@ -7,6 +7,7 @@ import {
   Check,
   Clock,
   Copy,
+  FolderOpen,
   FolderPlus,
   HardDrive,
   Laptop,
@@ -56,6 +57,7 @@ import {
   updateDevice,
   updateDeviceRoot,
 } from './devicesApi';
+import { DeviceFileBrowserModal } from './DeviceFileBrowserModal';
 
 interface AddFolderFormState {
   readonly open: boolean;
@@ -186,6 +188,12 @@ export function DevicesPage() {
     null,
   );
   const [confirmBusy, setConfirmBusy] = useState<boolean>(false);
+
+  // Remote file browser modal state
+  const [browsingTarget, setBrowsingTarget] = useState<{
+    readonly device: StorageDeviceDto;
+    readonly root: DeviceAllowedRootDto;
+  } | null>(null);
 
   const resolveError = useCallback(
     (error: unknown): string => {
@@ -1007,7 +1015,22 @@ export function DevicesPage() {
                                 </p>
                               </div>
 
-                              <div className="flex items-center gap-1.5 shrink-0">
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                {/* Browse Remote Files Button */}
+                                {root.isActive && !isRevoked && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setBrowsingTarget({ device, root })
+                                    }
+                                    title={t('devices.browseFiles')}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer bg-[var(--fmkal-accent-electric-soft)] border-[var(--fmkal-accent-electric)]/40 text-[var(--fmkal-accent-electric)] hover:bg-[var(--fmkal-accent-electric)]/20"
+                                  >
+                                    <FolderOpen size={12} aria-hidden="true" />
+                                    <span>{t('devices.browseFiles')}</span>
+                                  </button>
+                                )}
+
                                 {/* Read-Only Toggle Badge */}
                                 <button
                                   type="button"
@@ -1386,6 +1409,15 @@ export function DevicesPage() {
               : ''}
         </p>
       </CyberGlassModal>
+
+      {/* Remote Device File Browser Modal */}
+      {browsingTarget && (
+        <DeviceFileBrowserModal
+          device={browsingTarget.device}
+          root={browsingTarget.root}
+          onClose={() => setBrowsingTarget(null)}
+        />
+      )}
     </div>
   );
 }

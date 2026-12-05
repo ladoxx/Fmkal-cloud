@@ -1368,6 +1368,25 @@ export interface DeviceFileEntryDto {
   updatedAt: string;
 }
 
+export interface DeviceBrowseResponse {
+  deviceId: string;
+  rootId: string;
+  rootLabel: string;
+  isOnline: boolean;
+  isReadOnly: boolean;
+  path: string;
+  entries: DeviceFileEntryDto[];
+}
+
+export interface DeviceMkdirRequest {
+  path: string;
+}
+
+export interface DeviceMoveRequest {
+  fromPath: string;
+  toPath: string;
+}
+
 export const DEMO_QUOTA_BYTES = 2 * 1024 * 1024 * 1024; // 2 GB
 export const DEMO_RESET_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 

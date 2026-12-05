@@ -13,6 +13,8 @@ import {
   DeviceStorageMode,
   type AddDeviceRootRequest,
   type CompleteDevicePairingRequest,
+  type DeviceMkdirRequest,
+  type DeviceMoveRequest,
   type UpdateDeviceRequest,
   type UpdateDeviceRootRequest,
 } from '@fmkal/shared';
@@ -108,4 +110,23 @@ export class UpdateDeviceRootDto implements UpdateDeviceRootRequest {
     message: 'quotaBytes must be a non-negative integer string',
   })
   quotaBytes?: string | null;
+}
+
+export class DeviceMkdirDto implements DeviceMkdirRequest {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1024)
+  path!: string;
+}
+
+export class DeviceMoveDto implements DeviceMoveRequest {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1024)
+  fromPath!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(1024)
+  toPath!: string;
 }

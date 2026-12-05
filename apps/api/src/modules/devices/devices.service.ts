@@ -16,9 +16,11 @@ import {
   type CompleteDevicePairingResponse,
   type CreatePairingCodeResponse,
   type DeviceAllowedRootDto,
+  type DeviceBrowseResponse,
   type DeviceFileEntryDto,
   type StorageDeviceDto,
 } from '@fmkal/shared';
+import type { PassThrough } from 'stream';
 import { RedisSecurityService } from '../../common/redis-security.service';
 import { PrismaService } from '../../prisma/prisma.service';
 import type { AuthenticatedUser } from '../auth/decorators/current-user.decorator';
@@ -26,6 +28,8 @@ import { AgentGatewayService } from './agent-gateway.service';
 import type {
   AddDeviceRootDto,
   CompleteDevicePairingDto,
+  DeviceMkdirDto,
+  DeviceMoveDto,
   UpdateDeviceDto,
   UpdateDeviceRootDto,
 } from './dto/devices.dto';
@@ -33,6 +37,12 @@ import type {
 export interface DeviceRequestMeta {
   ipAddress: string | null;
   userAgent: string | null;
+}
+
+export interface DeviceDownloadPayload {
+  stream: PassThrough;
+  contentDisposition: string;
+  totalBytes?: number;
 }
 
 const PAIRING_CODE_TTL_SEC = 300;
@@ -507,7 +517,542 @@ export class DevicesService {
       take: 1000,
     });
 
-    return entries.map((entry) => ({
+    return entries.map((entry) => this.toFileEntryDto(entry));
+  }
+
+  async browseRoot(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    rootId: string,
+    rawPath?: string,
+  ): Promise<DeviceBrowseResponse> {
+    const { device, root } = await this.findOwnedDeviceAndActiveRoot(
+      currentUser.sub,
+      deviceId,
+      rootId,
+    );
+    const normalizedPath = this.normalizeRelativePath(rawPath, {
+      allowEmpty: true,
+    });
+
+    const isOnline =
+      device.status !== DeviceStatus.REVOKED &&
+      device.revokedAt === null &&
+      this.agentGateway.isDeviceConnected(device.id);
+
+    if (isOnline) {
+      const liveEntries = await this.agentGateway.requestList(
+        device.id,
+        root.id,
+        normalizedPath,
+      );
+      const nowIso = new Date().toISOString();
+      const entries: DeviceFileEntryDto[] = liveEntries.map((entry) => ({
+        id: `${root.id}:${entry.relativePath}`,
+        deviceId: device.id,
+        rootId: root.id,
+        relativePath: entry.relativePath,
+        name: entry.name,
+        isDir: entry.isDir,
+        sizeBytes: entry.sizeBytes,
+        mtimeMs: entry.mtimeMs,
+        sha256: entry.sha256,
+        updatedAt: nowIso,
+      }));
+
+      return {
+        deviceId: device.id,
+        rootId: root.id,
+        rootLabel: root.label,
+        isOnline: true,
+        isReadOnly: root.isReadOnly,
+        path: normalizedPath,
+        entries,
+      };
+    }
+
+    const prefix = normalizedPath ? `${normalizedPath}/` : '';
+    const cachedRows = await this.prisma.deviceFileEntry.findMany({
+      where: {
+        deviceId: device.id,
+        rootId: root.id,
+        ...(prefix ? { relativePath: { startsWith: prefix } } : {}),
+      },
+      orderBy: [{ isDir: 'desc' }, { name: 'asc' }],
+      take: 5000,
+    });
+
+    const directChildren = cachedRows.filter((row) => {
+      const remainder = prefix
+        ? row.relativePath.slice(prefix.length)
+        : row.relativePath;
+      return remainder.length > 0 && !remainder.includes('/');
+    });
+
+    return {
+      deviceId: device.id,
+      rootId: root.id,
+      rootLabel: root.label,
+      isOnline: false,
+      isReadOnly: root.isReadOnly,
+      path: normalizedPath,
+      entries: directChildren.map((entry) => this.toFileEntryDto(entry)),
+    };
+  }
+
+  async mkdirInRoot(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    rootId: string,
+    dto: DeviceMkdirDto,
+  ): Promise<DeviceFileEntryDto> {
+    this.assertNotDemo(currentUser);
+    const { device, root } = await this.findOwnedDeviceAndActiveRoot(
+      currentUser.sub,
+      deviceId,
+      rootId,
+      { requireNotRevoked: true, requireWritable: true },
+    );
+
+    const normalizedPath = this.normalizeRelativePath(dto.path, {
+      allowEmpty: false,
+    });
+
+    await this.agentGateway.requestMkdir(device.id, root.id, normalizedPath);
+
+    const segments = normalizedPath.split('/');
+    const name = segments[segments.length - 1] ?? normalizedPath;
+    const nowMs = BigInt(Date.now());
+
+    const upserted = await this.prisma.deviceFileEntry.upsert({
+      where: {
+        rootId_relativePath: {
+          rootId: root.id,
+          relativePath: normalizedPath,
+        },
+      },
+      create: {
+        deviceId: device.id,
+        rootId: root.id,
+        relativePath: normalizedPath,
+        name,
+        isDir: true,
+        sizeBytes: 0n,
+        mtimeMs: nowMs,
+        sha256: null,
+      },
+      update: {
+        name,
+        isDir: true,
+        mtimeMs: nowMs,
+      },
+    });
+
+    return this.toFileEntryDto(upserted);
+  }
+
+  async moveInRoot(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    rootId: string,
+    dto: DeviceMoveDto,
+  ): Promise<{ moved: boolean; fromPath: string; toPath: string }> {
+    this.assertNotDemo(currentUser);
+    const { device, root } = await this.findOwnedDeviceAndActiveRoot(
+      currentUser.sub,
+      deviceId,
+      rootId,
+      { requireNotRevoked: true, requireWritable: true },
+    );
+
+    const fromPath = this.normalizeRelativePath(dto.fromPath, {
+      allowEmpty: false,
+    });
+    const toPath = this.normalizeRelativePath(dto.toPath, {
+      allowEmpty: false,
+    });
+
+    if (fromPath === toPath || toPath.startsWith(`${fromPath}/`)) {
+      throw new BadRequestException({
+        code: 'INVALID_MOVE_TARGET',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    await this.agentGateway.requestMove(device.id, root.id, fromPath, toPath);
+
+    const toSegments = toPath.split('/');
+    const newName = toSegments[toSegments.length - 1] ?? toPath;
+
+    await this.prisma.$transaction(async (tx) => {
+      const affected = await tx.deviceFileEntry.findMany({
+        where: {
+          deviceId: device.id,
+          rootId: root.id,
+          OR: [
+            { relativePath: fromPath },
+            { relativePath: { startsWith: `${fromPath}/` } },
+          ],
+        },
+      });
+
+      await tx.deviceFileEntry.deleteMany({
+        where: {
+          deviceId: device.id,
+          rootId: root.id,
+          OR: [
+            { relativePath: toPath },
+            { relativePath: { startsWith: `${toPath}/` } },
+          ],
+        },
+      });
+
+      for (const item of affected) {
+        if (item.relativePath === fromPath) {
+          await tx.deviceFileEntry.update({
+            where: { id: item.id },
+            data: {
+              relativePath: toPath,
+              name: newName,
+            },
+          });
+        } else {
+          const suffix = item.relativePath.slice(fromPath.length);
+          await tx.deviceFileEntry.update({
+            where: { id: item.id },
+            data: {
+              relativePath: `${toPath}${suffix}`,
+            },
+          });
+        }
+      }
+    });
+
+    return { moved: true, fromPath, toPath };
+  }
+
+  async deleteFromRoot(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    rootId: string,
+    rawPath?: string,
+  ): Promise<{ deleted: boolean; path: string }> {
+    this.assertNotDemo(currentUser);
+    const { device, root } = await this.findOwnedDeviceAndActiveRoot(
+      currentUser.sub,
+      deviceId,
+      rootId,
+      { requireNotRevoked: true, requireWritable: true },
+    );
+
+    const normalizedPath = this.normalizeRelativePath(rawPath, {
+      allowEmpty: false,
+    });
+
+    await this.agentGateway.requestDelete(device.id, root.id, normalizedPath);
+
+    await this.prisma.deviceFileEntry.deleteMany({
+      where: {
+        deviceId: device.id,
+        rootId: root.id,
+        OR: [
+          { relativePath: normalizedPath },
+          { relativePath: { startsWith: `${normalizedPath}/` } },
+        ],
+      },
+    });
+
+    return { deleted: true, path: normalizedPath };
+  }
+
+  async downloadFromRoot(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    rootId: string,
+    rawPath?: string,
+  ): Promise<DeviceDownloadPayload> {
+    const { device, root } = await this.findOwnedDeviceAndActiveRoot(
+      currentUser.sub,
+      deviceId,
+      rootId,
+      { requireNotRevoked: true },
+    );
+
+    const normalizedPath = this.normalizeRelativePath(rawPath, {
+      allowEmpty: false,
+    });
+
+    const { stream, totalBytes } = await this.agentGateway.openReadStream(
+      device.id,
+      root.id,
+      normalizedPath,
+    );
+
+    const segments = normalizedPath.split('/');
+    const fileName = segments[segments.length - 1] ?? 'download';
+
+    return {
+      stream,
+      contentDisposition: this.buildContentDisposition(fileName),
+      totalBytes,
+    };
+  }
+
+  async uploadToRoot(
+    currentUser: AuthenticatedUser,
+    deviceId: string,
+    rootId: string,
+    rawFolderPath: string | undefined,
+    file: Express.Multer.File | undefined,
+  ): Promise<DeviceFileEntryDto> {
+    this.assertNotDemo(currentUser);
+    const { device, root } = await this.findOwnedDeviceAndActiveRoot(
+      currentUser.sub,
+      deviceId,
+      rootId,
+      { requireNotRevoked: true, requireWritable: true },
+    );
+
+    if (!file || !Buffer.isBuffer(file.buffer)) {
+      throw new BadRequestException({
+        code: 'FILE_REQUIRED',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    const folderPath = this.normalizeRelativePath(rawFolderPath, {
+      allowEmpty: true,
+    });
+    const safeFileName = this.sanitizeUploadFileName(file.originalname);
+    const targetPath = this.normalizeRelativePath(
+      folderPath ? `${folderPath}/${safeFileName}` : safeFileName,
+      { allowEmpty: false },
+    );
+
+    const writeResult = await this.agentGateway.writeBufferToAgent(
+      device.id,
+      root.id,
+      targetPath,
+      file.buffer,
+    );
+
+    const upserted = await this.prisma.deviceFileEntry.upsert({
+      where: {
+        rootId_relativePath: {
+          rootId: root.id,
+          relativePath: targetPath,
+        },
+      },
+      create: {
+        deviceId: device.id,
+        rootId: root.id,
+        relativePath: targetPath,
+        name: safeFileName,
+        isDir: false,
+        sizeBytes: BigInt(writeResult.sizeBytes),
+        mtimeMs: BigInt(writeResult.mtimeMs),
+        sha256: writeResult.sha256,
+      },
+      update: {
+        name: safeFileName,
+        isDir: false,
+        sizeBytes: BigInt(writeResult.sizeBytes),
+        mtimeMs: BigInt(writeResult.mtimeMs),
+        sha256: writeResult.sha256,
+      },
+    });
+
+    return this.toFileEntryDto(upserted);
+  }
+
+  private assertNotDemo(currentUser: AuthenticatedUser): void {
+    if (currentUser.role === UserRole.DEMO) {
+      throw new ForbiddenException({
+        code: 'DEMO_RESTRICTED',
+        messageKey: 'demo.errors.actionForbidden',
+      });
+    }
+  }
+
+  private async findOwnedDeviceAndActiveRoot(
+    ownerId: string,
+    deviceId: string,
+    rootId: string,
+    options?: { requireNotRevoked?: boolean; requireWritable?: boolean },
+  ): Promise<{
+    device: { id: string; name: string; status: string; revokedAt: Date | null };
+    root: { id: string; label: string; isReadOnly: boolean; isActive: boolean };
+  }> {
+    const device = await this.findOwnedDeviceOrThrow(ownerId, deviceId);
+
+    if (
+      options?.requireNotRevoked &&
+      (device.status === DeviceStatus.REVOKED || device.revokedAt !== null)
+    ) {
+      throw new BadRequestException({
+        code: 'DEVICE_REVOKED',
+        messageKey: 'devices.errors.deviceRevoked',
+      });
+    }
+
+    const root = await this.prisma.deviceAllowedRoot.findFirst({
+      where: { id: rootId, deviceId: device.id, isActive: true },
+      select: { id: true, label: true, isReadOnly: true, isActive: true },
+    });
+
+    if (!root) {
+      throw new NotFoundException({
+        code: 'DEVICE_ROOT_NOT_FOUND',
+        messageKey: 'devices.errors.rootNotFound',
+      });
+    }
+
+    if (options?.requireWritable && root.isReadOnly) {
+      throw new ForbiddenException({
+        code: 'DEVICE_ROOT_READ_ONLY',
+        messageKey: 'devices.errors.rootReadOnly',
+      });
+    }
+
+    return { device, root };
+  }
+
+  private normalizeRelativePath(
+    rawPath: string | undefined,
+    options: { allowEmpty: boolean },
+  ): string {
+    if (rawPath === undefined || rawPath === '') {
+      if (options.allowEmpty) {
+        return '';
+      }
+      throw new BadRequestException({
+        code: 'INVALID_PATH',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    if (/[\x00-\x1f\x7f]/.test(rawPath)) {
+      throw new BadRequestException({
+        code: 'INVALID_PATH',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    const trimmed = rawPath.trim();
+    if (!trimmed) {
+      if (options.allowEmpty) {
+        return '';
+      }
+      throw new BadRequestException({
+        code: 'INVALID_PATH',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    if (
+      trimmed.startsWith('/') ||
+      trimmed.startsWith('\\') ||
+      /^[A-Za-z]:/.test(trimmed)
+    ) {
+      throw new BadRequestException({
+        code: 'INVALID_PATH',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    const normalized = trimmed
+      .replace(/\\/g, '/')
+      .replace(/\/+/g, '/')
+      .replace(/\/+$/, '');
+
+    if (!normalized) {
+      if (options.allowEmpty) {
+        return '';
+      }
+      throw new BadRequestException({
+        code: 'INVALID_PATH',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    if (normalized.length > 1024) {
+      throw new BadRequestException({
+        code: 'INVALID_PATH',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    const segments = normalized.split('/');
+    if (
+      segments.some(
+        (seg) =>
+          seg === '' ||
+          seg === '.' ||
+          seg === '..' ||
+          /^[A-Za-z]:/.test(seg),
+      )
+    ) {
+      throw new BadRequestException({
+        code: 'INVALID_PATH',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    return normalized;
+  }
+
+  private sanitizeUploadFileName(rawName: string): string {
+    if (!rawName || /[\x00-\x1f\x7f]/.test(rawName)) {
+      throw new BadRequestException({
+        code: 'INVALID_FILENAME',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    const parts = rawName.split(/[/\\]+/).filter((part) => part.length > 0);
+    const baseName = (parts[parts.length - 1] ?? '').trim();
+
+    if (
+      !baseName ||
+      baseName === '.' ||
+      baseName === '..' ||
+      baseName.length > 255 ||
+      /^[A-Za-z]:/.test(baseName) ||
+      /[<>:"|?*]/.test(baseName)
+    ) {
+      throw new BadRequestException({
+        code: 'INVALID_FILENAME',
+        messageKey: 'errors.invalidInput',
+      });
+    }
+
+    return baseName;
+  }
+
+  private buildContentDisposition(fileName: string): string {
+    const asciiFallback =
+      fileName.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') ||
+      'download';
+    const encoded = encodeURIComponent(fileName).replace(
+      /['()*]/g,
+      (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+    return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+  }
+
+  private toFileEntryDto(entry: {
+    id: string;
+    deviceId: string;
+    rootId: string;
+    relativePath: string;
+    name: string;
+    isDir: boolean;
+    sizeBytes: bigint;
+    mtimeMs: bigint;
+    sha256: string | null;
+    updatedAt: Date;
+  }): DeviceFileEntryDto {
+    return {
       id: entry.id,
       deviceId: entry.deviceId,
       rootId: entry.rootId,
@@ -518,7 +1063,7 @@ export class DevicesService {
       mtimeMs: entry.mtimeMs.toString(),
       sha256: entry.sha256,
       updatedAt: entry.updatedAt.toISOString(),
-    }));
+    };
   }
 
   private async findOwnedDeviceOrThrow(

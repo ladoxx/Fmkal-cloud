@@ -11,14 +11,20 @@ import {
   Post,
   Query,
   Req,
+  Res,
+  StreamableFile,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import type {
   ApiResponse,
   CompleteDevicePairingResponse,
   CreatePairingCodeResponse,
+  DeviceBrowseResponse,
   DeviceFileEntryDto,
   StorageDeviceDto,
 } from '@fmkal/shared';
@@ -32,9 +38,13 @@ import { DevicesService } from './devices.service';
 import {
   AddDeviceRootDto,
   CompleteDevicePairingDto,
+  DeviceMkdirDto,
+  DeviceMoveDto,
   UpdateDeviceDto,
   UpdateDeviceRootDto,
 } from './dto/devices.dto';
+
+const MAX_DEVICE_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MiB
 
 @Controller('devices')
 export class DevicesController {
@@ -212,6 +222,146 @@ export class DevicesController {
       deviceId,
       rootId,
       prefix,
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Get(':id/roots/:rootId/browse')
+  @UseGuards(JwtAuthGuard)
+  async browseRoot(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Param('rootId', new ParseUUIDPipe()) rootId: string,
+    @Query('path') path?: string,
+  ): Promise<ApiResponse<DeviceBrowseResponse>> {
+    const data = await this.devicesService.browseRoot(
+      user,
+      deviceId,
+      rootId,
+      path,
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post(':id/roots/:rootId/mkdir')
+  @UseGuards(JwtAuthGuard)
+  async mkdirInRoot(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Param('rootId', new ParseUUIDPipe()) rootId: string,
+    @Body() dto: DeviceMkdirDto,
+  ): Promise<ApiResponse<DeviceFileEntryDto>> {
+    const data = await this.devicesService.mkdirInRoot(
+      user,
+      deviceId,
+      rootId,
+      dto,
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Post(':id/roots/:rootId/move')
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(HttpStatus.OK)
+  async moveInRoot(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Param('rootId', new ParseUUIDPipe()) rootId: string,
+    @Body() dto: DeviceMoveDto,
+  ): Promise<ApiResponse<{ moved: boolean; fromPath: string; toPath: string }>> {
+    const data = await this.devicesService.moveInRoot(
+      user,
+      deviceId,
+      rootId,
+      dto,
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Delete(':id/roots/:rootId/item')
+  @UseGuards(JwtAuthGuard)
+  async deleteFromRoot(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Param('rootId', new ParseUUIDPipe()) rootId: string,
+    @Query('path') path?: string,
+  ): Promise<ApiResponse<{ deleted: boolean; path: string }>> {
+    const data = await this.devicesService.deleteFromRoot(
+      user,
+      deviceId,
+      rootId,
+      path,
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Get(':id/roots/:rootId/download')
+  @UseGuards(JwtAuthGuard)
+  async downloadFromRoot(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Param('rootId', new ParseUUIDPipe()) rootId: string,
+    @Query('path') path: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const payload = await this.devicesService.downloadFromRoot(
+      user,
+      deviceId,
+      rootId,
+      path,
+    );
+
+    res.setHeader('Content-Disposition', payload.contentDisposition);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Cache-Control', 'private, no-store');
+    if (payload.totalBytes !== undefined) {
+      res.setHeader('Content-Length', String(payload.totalBytes));
+    }
+
+    return new StreamableFile(payload.stream);
+  }
+
+  @Post(':id/roots/:rootId/upload')
+  @UseGuards(JwtAuthGuard)
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: MAX_DEVICE_UPLOAD_BYTES },
+    }),
+  )
+  async uploadToRoot(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id', new ParseUUIDPipe()) deviceId: string,
+    @Param('rootId', new ParseUUIDPipe()) rootId: string,
+    @Query('path') path: string | undefined,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ): Promise<ApiResponse<DeviceFileEntryDto>> {
+    const data = await this.devicesService.uploadToRoot(
+      user,
+      deviceId,
+      rootId,
+      path,
+      file,
     );
     return {
       success: true,

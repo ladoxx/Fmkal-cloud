@@ -1,13 +1,25 @@
 import {
+  BadGatewayException,
+  BadRequestException,
+  ForbiddenException,
+  GatewayTimeoutException,
   Injectable,
   Logger,
+  NotFoundException,
+  ServiceUnavailableException,
   type OnApplicationBootstrap,
   type OnModuleDestroy,
 } from '@nestjs/common';
 import { HttpAdapterHost } from '@nestjs/core';
-import { createPublicKey, randomBytes, verify, type KeyObject } from 'crypto';
+import {
+  createPublicKey,
+  randomBytes,
+  randomUUID,
+  verify,
+  type KeyObject,
+} from 'crypto';
 import type { IncomingMessage, Server as HttpServer } from 'http';
-import type { Duplex } from 'stream';
+import { PassThrough, type Duplex } from 'stream';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import { DeviceStatus, type DeviceAllowedRootDto } from '@fmkal/shared';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -15,8 +27,52 @@ import { PrismaService } from '../../prisma/prisma.service';
 const AGENT_WS_PATH = '/agent-ws';
 const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
 const AUTH_TIMEOUT_MS = 15_000;
+const RPC_TIMEOUT_MS = 30_000;
+const STREAM_TIMEOUT_MS = 120_000;
+const STREAM_CHUNK_SIZE = 524_288;
 const MAX_SNAPSHOT_ENTRIES = 10_000;
 const ED25519_SPKI_DER_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
+
+export interface AgentFsListEntry {
+  relativePath: string;
+  name: string;
+  isDir: boolean;
+  sizeBytes: string;
+  mtimeMs: string;
+  sha256: string | null;
+}
+
+export interface AgentWriteResult {
+  sizeBytes: string;
+  sha256: string | null;
+  mtimeMs: string;
+}
+
+export interface AgentReadStreamResult {
+  stream: PassThrough;
+  totalBytes?: number;
+  sha256?: string;
+}
+
+type RpcResponseType = 'fs.list.res' | 'fs.op.res' | 'fs.write.res';
+
+interface PendingRpcEntry {
+  deviceId: string;
+  expectedType: RpcResponseType;
+  resolve: (msg: Record<string, unknown>) => void;
+  reject: (err: Error) => void;
+  timer: NodeJS.Timeout;
+}
+
+interface PendingReadStreamEntry {
+  deviceId: string;
+  stream: PassThrough;
+  expectedSeq: number;
+  timer: NodeJS.Timeout;
+  started: boolean;
+  resolveStart: (result: AgentReadStreamResult) => void;
+  rejectStart: (err: Error) => void;
+}
 
 interface AgentMessageBase {
   type: string;
@@ -75,6 +131,11 @@ export class AgentGatewayService
   private readonly logger = new Logger(AgentGatewayService.name);
   private readonly liveConnections = new Map<string, WebSocket>();
   private readonly pendingAuthTimers = new Set<NodeJS.Timeout>();
+  private readonly pendingRpc = new Map<string, PendingRpcEntry>();
+  private readonly pendingReadStreams = new Map<
+    string,
+    PendingReadStreamEntry
+  >();
   private wss: WebSocketServer | null = null;
   private httpServer: HttpServer | null = null;
   private upgradeHandler:
@@ -144,6 +205,8 @@ export class AgentGatewayService
     }
     this.pendingAuthTimers.clear();
 
+    this.rejectAllPending('SERVER_SHUTDOWN');
+
     for (const [, socket] of this.liveConnections) {
       try {
         socket.close(1001, 'SERVER_SHUTDOWN');
@@ -160,6 +223,7 @@ export class AgentGatewayService
   }
 
   disconnectDevice(deviceId: string, reason = 'REVOKED'): void {
+    this.rejectPendingForDevice(deviceId, reason);
     const socket = this.liveConnections.get(deviceId);
     if (!socket) {
       return;
@@ -200,6 +264,314 @@ export class AgentGatewayService
     return Boolean(socket && socket.readyState === WebSocket.OPEN);
   }
 
+  async requestList(
+    deviceId: string,
+    rootId: string,
+    relativePath: string,
+  ): Promise<AgentFsListEntry[]> {
+    const res = await this.sendRpcRequest(
+      deviceId,
+      'fs.list.res',
+      RPC_TIMEOUT_MS,
+      (reqId) => ({
+        type: 'fs.list',
+        reqId,
+        rootId,
+        relativePath,
+      }),
+    );
+
+    if (res.ok !== true) {
+      throw this.mapAgentError(res.error);
+    }
+
+    const rawEntries = Array.isArray(res.entries)
+      ? (res.entries as IndexSnapshotEntryInput[])
+      : [];
+    const results: AgentFsListEntry[] = [];
+
+    for (const raw of rawEntries) {
+      const normalized = this.normalizeSnapshotEntry(raw);
+      if (!normalized) {
+        continue;
+      }
+      results.push({
+        relativePath: normalized.relativePath,
+        name: normalized.name,
+        isDir: normalized.isDir,
+        sizeBytes: normalized.sizeBytes.toString(),
+        mtimeMs: normalized.mtimeMs.toString(),
+        sha256: normalized.sha256,
+      });
+    }
+
+    results.sort((a, b) => {
+      if (a.isDir !== b.isDir) {
+        return a.isDir ? -1 : 1;
+      }
+      return a.name.localeCompare(b.name);
+    });
+
+    return results;
+  }
+
+  async requestMkdir(
+    deviceId: string,
+    rootId: string,
+    relativePath: string,
+  ): Promise<void> {
+    const res = await this.sendRpcRequest(
+      deviceId,
+      'fs.op.res',
+      RPC_TIMEOUT_MS,
+      (reqId) => ({
+        type: 'fs.mkdir',
+        reqId,
+        rootId,
+        relativePath,
+      }),
+    );
+
+    if (res.ok !== true) {
+      throw this.mapAgentError(res.error);
+    }
+  }
+
+  async requestDelete(
+    deviceId: string,
+    rootId: string,
+    relativePath: string,
+  ): Promise<void> {
+    const res = await this.sendRpcRequest(
+      deviceId,
+      'fs.op.res',
+      RPC_TIMEOUT_MS,
+      (reqId) => ({
+        type: 'fs.delete',
+        reqId,
+        rootId,
+        relativePath,
+      }),
+    );
+
+    if (res.ok !== true) {
+      throw this.mapAgentError(res.error);
+    }
+  }
+
+  async requestMove(
+    deviceId: string,
+    rootId: string,
+    fromPath: string,
+    toPath: string,
+  ): Promise<void> {
+    const res = await this.sendRpcRequest(
+      deviceId,
+      'fs.op.res',
+      RPC_TIMEOUT_MS,
+      (reqId) => ({
+        type: 'fs.move',
+        reqId,
+        rootId,
+        fromPath,
+        toPath,
+      }),
+    );
+
+    if (res.ok !== true) {
+      throw this.mapAgentError(res.error);
+    }
+  }
+
+  openReadStream(
+    deviceId: string,
+    rootId: string,
+    relativePath: string,
+  ): Promise<AgentReadStreamResult> {
+    const socket = this.getLiveSocketOrThrow(deviceId);
+    const reqId = randomUUID();
+    const stream = new PassThrough();
+    // Prevent unhandled stream error if destroyed before NestJS attaches a listener
+    stream.on('error', () => undefined);
+
+    return new Promise<AgentReadStreamResult>((resolveStart, rejectStart) => {
+      const cleanup = () => {
+        const existing = this.pendingReadStreams.get(reqId);
+        if (existing) {
+          clearTimeout(existing.timer);
+          this.pendingReadStreams.delete(reqId);
+        }
+      };
+
+      const onTimeout = () => {
+        const existing = this.pendingReadStreams.get(reqId);
+        if (!existing) {
+          return;
+        }
+        cleanup();
+        const err = new GatewayTimeoutException({
+          code: 'DEVICE_RPC_TIMEOUT',
+          messageKey: 'devices.errors.rpcTimeout',
+        });
+        if (!existing.started) {
+          existing.rejectStart(err);
+          existing.stream.destroy();
+        } else {
+          existing.stream.destroy(err);
+        }
+      };
+
+      const entry: PendingReadStreamEntry = {
+        deviceId,
+        stream,
+        expectedSeq: 0,
+        timer: setTimeout(onTimeout, STREAM_TIMEOUT_MS),
+        started: false,
+        resolveStart,
+        rejectStart,
+      };
+
+      this.pendingReadStreams.set(reqId, entry);
+
+      stream.on('close', () => {
+        cleanup();
+      });
+
+      try {
+        socket.send(
+          JSON.stringify({
+            type: 'fs.read.start',
+            reqId,
+            rootId,
+            relativePath,
+            chunkSize: STREAM_CHUNK_SIZE,
+          }),
+        );
+      } catch {
+        cleanup();
+        stream.destroy();
+        rejectStart(this.createDeviceOfflineException());
+      }
+    });
+  }
+
+  async writeBufferToAgent(
+    deviceId: string,
+    rootId: string,
+    relativePath: string,
+    buffer: Buffer,
+  ): Promise<AgentWriteResult> {
+    const socket = this.getLiveSocketOrThrow(deviceId);
+    const reqId = randomUUID();
+
+    const responsePromise = new Promise<Record<string, unknown>>(
+      (resolve, reject) => {
+        const timer = setTimeout(() => {
+          this.pendingRpc.delete(reqId);
+          reject(
+            new GatewayTimeoutException({
+              code: 'DEVICE_RPC_TIMEOUT',
+              messageKey: 'devices.errors.rpcTimeout',
+            }),
+          );
+        }, STREAM_TIMEOUT_MS);
+
+        this.pendingRpc.set(reqId, {
+          deviceId,
+          expectedType: 'fs.write.res',
+          resolve,
+          reject,
+          timer,
+        });
+      },
+    );
+
+    const abortWrite = (err: Error) => {
+      const pending = this.pendingRpc.get(reqId);
+      if (pending) {
+        clearTimeout(pending.timer);
+        this.pendingRpc.delete(reqId);
+        pending.reject(err);
+      }
+    };
+
+    try {
+      if (socket.readyState !== WebSocket.OPEN) {
+        throw this.createDeviceOfflineException();
+      }
+
+      socket.send(
+        JSON.stringify({
+          type: 'fs.write.start',
+          reqId,
+          rootId,
+          relativePath,
+          totalBytes: buffer.length,
+        }),
+      );
+
+      if (buffer.length === 0) {
+        socket.send(
+          JSON.stringify({
+            type: 'fs.write.chunk',
+            reqId,
+            seq: 0,
+            dataB64: '',
+            done: true,
+          }),
+        );
+      } else {
+        let seq = 0;
+        for (let offset = 0; offset < buffer.length; offset += STREAM_CHUNK_SIZE) {
+          if (socket.readyState !== WebSocket.OPEN) {
+            throw this.createDeviceOfflineException();
+          }
+          const end = Math.min(offset + STREAM_CHUNK_SIZE, buffer.length);
+          const done = end >= buffer.length;
+          socket.send(
+            JSON.stringify({
+              type: 'fs.write.chunk',
+              reqId,
+              seq,
+              dataB64: buffer.subarray(offset, end).toString('base64'),
+              done,
+            }),
+          );
+          seq += 1;
+        }
+      }
+    } catch (err) {
+      const offlineErr =
+        err instanceof ServiceUnavailableException
+          ? err
+          : this.createDeviceOfflineException();
+      abortWrite(offlineErr);
+      return responsePromise.then(() => {
+        throw offlineErr;
+      });
+    }
+
+    const res = await responsePromise;
+    if (res.ok !== true) {
+      throw this.mapAgentError(res.error);
+    }
+
+    const sizeBytes =
+      this.parseNonNegativeBigInt(res.sizeBytes) ?? BigInt(buffer.length);
+    const mtimeMs =
+      this.parseNonNegativeBigInt(res.mtimeMs) ?? BigInt(Date.now());
+    const sha256 =
+      typeof res.sha256 === 'string' && res.sha256.trim()
+        ? res.sha256.trim().slice(0, 128)
+        : null;
+
+    return {
+      sizeBytes: sizeBytes.toString(),
+      sha256,
+      mtimeMs: mtimeMs.toString(),
+    };
+  }
+
   private handleConnection(socket: WebSocket): void {
     const nonce = randomBytes(32).toString('hex');
     const ctx: ConnectionContext = {
@@ -236,6 +608,7 @@ export class AgentGatewayService
       ) {
         const deviceId = ctx.authenticatedDeviceId;
         this.liveConnections.delete(deviceId);
+        this.rejectPendingForDevice(deviceId, 'SOCKET_CLOSED');
         void this.markDeviceOfflineIfOnline(deviceId);
       }
     });
@@ -310,6 +683,17 @@ export class AgentGatewayService
           ctx.authenticatedDeviceId,
           msg as unknown as IndexSnapshotMessage,
         );
+        break;
+      case 'fs.list.res':
+      case 'fs.op.res':
+      case 'fs.write.res':
+        this.handleRpcResponse(ctx.authenticatedDeviceId, type, msg);
+        break;
+      case 'fs.read.chunk':
+        this.handleReadChunk(ctx.authenticatedDeviceId, msg);
+        break;
+      case 'fs.read.error':
+        this.handleReadError(ctx.authenticatedDeviceId, msg);
         break;
       default:
         this.sendJson(socket, {
@@ -419,6 +803,7 @@ export class AgentGatewayService
 
       const previousSocket = this.liveConnections.get(device.id);
       if (previousSocket && previousSocket !== socket) {
+        this.rejectPendingForDevice(device.id, 'REPLACED_BY_NEW_CONNECTION');
         this.closeSocket(previousSocket, 4000, 'REPLACED_BY_NEW_CONNECTION');
       }
 
@@ -843,6 +1228,312 @@ export class AgentGatewayService
     } catch {
       // Ignore close errors
     }
+  }
+
+  private getLiveSocketOrThrow(deviceId: string): WebSocket {
+    const socket = this.liveConnections.get(deviceId);
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      throw this.createDeviceOfflineException();
+    }
+    return socket;
+  }
+
+  private createDeviceOfflineException(): ServiceUnavailableException {
+    return new ServiceUnavailableException({
+      code: 'DEVICE_OFFLINE',
+      messageKey: 'devices.errors.deviceOffline',
+    });
+  }
+
+  private sendRpcRequest(
+    deviceId: string,
+    expectedType: RpcResponseType,
+    timeoutMs: number,
+    buildPayload: (reqId: string) => Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const socket = this.getLiveSocketOrThrow(deviceId);
+    const reqId = randomUUID();
+
+    return new Promise<Record<string, unknown>>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.pendingRpc.delete(reqId);
+        reject(
+          new GatewayTimeoutException({
+            code: 'DEVICE_RPC_TIMEOUT',
+            messageKey: 'devices.errors.rpcTimeout',
+          }),
+        );
+      }, timeoutMs);
+
+      this.pendingRpc.set(reqId, {
+        deviceId,
+        expectedType,
+        resolve,
+        reject,
+        timer,
+      });
+
+      try {
+        socket.send(JSON.stringify(buildPayload(reqId)));
+      } catch {
+        clearTimeout(timer);
+        this.pendingRpc.delete(reqId);
+        reject(this.createDeviceOfflineException());
+      }
+    });
+  }
+
+  private handleRpcResponse(
+    deviceId: string,
+    type: RpcResponseType,
+    msg: Record<string, unknown>,
+  ): void {
+    const reqId = typeof msg.reqId === 'string' ? msg.reqId : '';
+    if (!reqId) {
+      return;
+    }
+
+    const pending = this.pendingRpc.get(reqId);
+    if (!pending) {
+      return;
+    }
+    if (pending.deviceId !== deviceId || pending.expectedType !== type) {
+      return;
+    }
+
+    clearTimeout(pending.timer);
+    this.pendingRpc.delete(reqId);
+    pending.resolve(msg);
+  }
+
+  private handleReadChunk(
+    deviceId: string,
+    msg: Record<string, unknown>,
+  ): void {
+    const reqId = typeof msg.reqId === 'string' ? msg.reqId : '';
+    if (!reqId) {
+      return;
+    }
+
+    const entry = this.pendingReadStreams.get(reqId);
+    if (!entry || entry.deviceId !== deviceId) {
+      return;
+    }
+
+    const seq = typeof msg.seq === 'number' ? msg.seq : -1;
+    if (seq !== entry.expectedSeq) {
+      clearTimeout(entry.timer);
+      this.pendingReadStreams.delete(reqId);
+      const err = new BadGatewayException({
+        code: 'DEVICE_STREAM_PROTOCOL_ERROR',
+        messageKey: 'devices.errors.streamProtocolError',
+      });
+      if (!entry.started) {
+        entry.rejectStart(err);
+        entry.stream.destroy();
+      } else {
+        entry.stream.destroy(err);
+      }
+      return;
+    }
+    entry.expectedSeq += 1;
+
+    // Reset inactivity timeout on each received chunk
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => {
+      const existing = this.pendingReadStreams.get(reqId);
+      if (!existing) {
+        return;
+      }
+      this.pendingReadStreams.delete(reqId);
+      const err = new GatewayTimeoutException({
+        code: 'DEVICE_RPC_TIMEOUT',
+        messageKey: 'devices.errors.rpcTimeout',
+      });
+      if (!existing.started) {
+        existing.rejectStart(err);
+        existing.stream.destroy();
+      } else {
+        existing.stream.destroy(err);
+      }
+    }, STREAM_TIMEOUT_MS);
+
+    if (typeof msg.dataB64 === 'string' && msg.dataB64.length > 0) {
+      try {
+        const chunk = Buffer.from(msg.dataB64, 'base64');
+        if (!entry.stream.destroyed) {
+          entry.stream.write(chunk);
+        }
+      } catch {
+        clearTimeout(entry.timer);
+        this.pendingReadStreams.delete(reqId);
+        const err = new BadGatewayException({
+          code: 'DEVICE_STREAM_DECODE_ERROR',
+          messageKey: 'devices.errors.streamProtocolError',
+        });
+        if (!entry.started) {
+          entry.rejectStart(err);
+          entry.stream.destroy();
+        } else {
+          entry.stream.destroy(err);
+        }
+        return;
+      }
+    }
+
+    const totalBytes =
+      typeof msg.totalBytes === 'number' &&
+      Number.isInteger(msg.totalBytes) &&
+      msg.totalBytes >= 0
+        ? msg.totalBytes
+        : undefined;
+    const sha256 =
+      typeof msg.sha256 === 'string' && msg.sha256.trim()
+        ? msg.sha256.trim()
+        : undefined;
+
+    if (msg.done === true) {
+      clearTimeout(entry.timer);
+      this.pendingReadStreams.delete(reqId);
+      if (!entry.stream.destroyed) {
+        entry.stream.end();
+      }
+    }
+
+    if (!entry.started) {
+      entry.started = true;
+      entry.resolveStart({
+        stream: entry.stream,
+        totalBytes,
+        sha256,
+      });
+    }
+  }
+
+  private handleReadError(
+    deviceId: string,
+    msg: Record<string, unknown>,
+  ): void {
+    const reqId = typeof msg.reqId === 'string' ? msg.reqId : '';
+    if (!reqId) {
+      return;
+    }
+
+    const entry = this.pendingReadStreams.get(reqId);
+    if (!entry || entry.deviceId !== deviceId) {
+      return;
+    }
+
+    clearTimeout(entry.timer);
+    this.pendingReadStreams.delete(reqId);
+    const err = this.mapAgentError(msg.error);
+
+    if (!entry.started) {
+      entry.rejectStart(err);
+      entry.stream.destroy();
+    } else {
+      entry.stream.destroy(err);
+    }
+  }
+
+  private rejectPendingForDevice(deviceId: string, reason: string): void {
+    const offlineErr = new ServiceUnavailableException({
+      code: 'DEVICE_OFFLINE',
+      messageKey: 'devices.errors.deviceOffline',
+      details: { reason },
+    });
+
+    for (const [reqId, pending] of this.pendingRpc.entries()) {
+      if (pending.deviceId === deviceId) {
+        clearTimeout(pending.timer);
+        this.pendingRpc.delete(reqId);
+        pending.reject(offlineErr);
+      }
+    }
+
+    for (const [reqId, streamEntry] of this.pendingReadStreams.entries()) {
+      if (streamEntry.deviceId === deviceId) {
+        clearTimeout(streamEntry.timer);
+        this.pendingReadStreams.delete(reqId);
+        if (!streamEntry.started) {
+          streamEntry.rejectStart(offlineErr);
+          streamEntry.stream.destroy();
+        } else {
+          streamEntry.stream.destroy(offlineErr);
+        }
+      }
+    }
+  }
+
+  private rejectAllPending(reason: string): void {
+    const offlineErr = new ServiceUnavailableException({
+      code: 'DEVICE_OFFLINE',
+      messageKey: 'devices.errors.deviceOffline',
+      details: { reason },
+    });
+
+    for (const [reqId, pending] of this.pendingRpc.entries()) {
+      clearTimeout(pending.timer);
+      this.pendingRpc.delete(reqId);
+      pending.reject(offlineErr);
+    }
+
+    for (const [reqId, streamEntry] of this.pendingReadStreams.entries()) {
+      clearTimeout(streamEntry.timer);
+      this.pendingReadStreams.delete(reqId);
+      if (!streamEntry.started) {
+        streamEntry.rejectStart(offlineErr);
+        streamEntry.stream.destroy();
+      } else {
+        streamEntry.stream.destroy(offlineErr);
+      }
+    }
+  }
+
+  private mapAgentError(rawError: unknown): Error {
+    const message =
+      typeof rawError === 'string' && rawError.trim()
+        ? rawError.trim().slice(0, 256)
+        : 'Remote agent operation failed';
+    const upper = message.toUpperCase();
+
+    if (upper.includes('ENOENT') || upper.includes('NOT FOUND')) {
+      return new NotFoundException({
+        code: 'DEVICE_ITEM_NOT_FOUND',
+        messageKey: 'devices.errors.itemNotFound',
+        details: { agentError: message },
+      });
+    }
+    if (
+      upper.includes('EACCES') ||
+      upper.includes('EPERM') ||
+      upper.includes('READ_ONLY') ||
+      upper.includes('READ-ONLY')
+    ) {
+      return new ForbiddenException({
+        code: 'DEVICE_PERMISSION_DENIED',
+        messageKey: 'devices.errors.permissionDenied',
+        details: { agentError: message },
+      });
+    }
+    if (
+      upper.includes('EISDIR') ||
+      upper.includes('ENOTDIR') ||
+      upper.includes('EEXIST') ||
+      upper.includes('INVALID')
+    ) {
+      return new BadRequestException({
+        code: 'DEVICE_OPERATION_INVALID',
+        messageKey: 'devices.errors.operationInvalid',
+        details: { agentError: message },
+      });
+    }
+
+    return new BadGatewayException({
+      code: 'DEVICE_AGENT_ERROR',
+      messageKey: 'devices.errors.agentError',
+      details: { agentError: message },
+    });
   }
 
   private clearAuthTimer(ctx: ConnectionContext): void {
